@@ -1,0 +1,244 @@
+<?php
+
+declare(strict_types=1);
+
+const SCORE_COLUMNS = [
+    'feedbackInvaders' => 'feedback_invaders',
+    'feedbackInvadersEndless' => 'feedback_invaders_endless',
+    'cyberRun' => 'cyber_run',
+    'pixelPunch' => 'pixel_punch',
+    'deadlineDrive' => 'deadline_drive',
+];
+const MAX_SAFE_NUMBER = 9_007_199_254_740_991;
+const FILE_BOMBER = 'file-bomber';
+
+function publicStats(array $user): array
+{
+    $stats = ['gamesPlayed' => (int) $user['games_played']];
+    foreach (SCORE_COLUMNS as $key => $column) {
+        $stats[$key] = (int) $user[$column];
+    }
+    $stats['feedbackInvadersStoryCompleted'] = (bool) $user['feedback_invaders_story_completed']
+        || $stats['feedbackInvadersEndless'] > 0;
+    return $stats;
+}
+
+function scoreColumn(mixed $game): string
+{
+    if (!is_string($game) || !isset(SCORE_COLUMNS[$game])) {
+        invalidInput('Gioco non valido.');
+    }
+    return SCORE_COLUMNS[$game];
+}
+
+function saveScore(PDO $db, ?array $session, array $body): array
+{
+    $actor = requireActor($session, $body);
+    $game = $body['gameKey'] ?? null;
+    $column = scoreColumn($game);
+    $score = $body['score'] ?? null;
+    $countGame = $body['countGame'] ?? true;
+    $completed = $body['storyCompleted'] ?? false;
+    $eventId = $body['eventId'] ?? null;
+    if (!is_int($score) || $score < 0 || $score > MAX_SAFE_NUMBER || !is_bool($countGame) || !is_bool($completed)
+        || ($completed && $game !== 'feedbackInvaders')
+        || ($eventId !== null && (!is_string($eventId) || !preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/', $eventId)))) {
+        invalidInput('Risultato non valido.');
+    }
+    if ($score === 0 && !$completed) {
+        return ['user' => publicUser($actor)];
+    }
+
+    $user = transaction($db, static function () use ($db, $session, $body, $column, $score, $countGame, $completed, $eventId): array {
+        $user = lockSessionUser($db, $session, $body);
+        if ($eventId !== null) {
+            try {
+                query($db, 'INSERT INTO arcade_score_events (user_id, event_id) VALUES (?, ?)', [$user['id'], $eventId]);
+            } catch (PDOException $error) {
+                if (!duplicateKey($error)) {
+                    throw $error;
+                }
+                return $user;
+            }
+        }
+        $score = max((int) $user[$column], $score);
+        $games = min(MAX_SAFE_NUMBER, (int) $user['games_played'] + (int) $countGame);
+        $completed = (int) ($completed || (bool) $user['feedback_invaders_story_completed']);
+        query($db, "UPDATE arcade_users SET $column = ?, games_played = ?, feedback_invaders_story_completed = ? WHERE id = ?",
+            [$score, $games, $completed, $user['id']]);
+        return array_replace($user, [$column => $score, 'games_played' => $games, 'feedback_invaders_story_completed' => $completed]);
+    });
+    return ['user' => publicUser($user)];
+}
+
+function mergeGuestProgress(PDO $db, string $accountId, string $guestId): void
+{
+    $maxScores = [];
+    foreach (SCORE_COLUMNS as $column) {
+        $maxScores[] = "dst.$column = GREATEST(dst.$column, src.$column)";
+    }
+    $scores = implode(', ', $maxScores);
+    query($db, "UPDATE arcade_users dst JOIN arcade_users src ON src.id = ?
+                SET $scores,
+                    dst.games_played = LEAST(dst.games_played + src.games_played, " . MAX_SAFE_NUMBER . "),
+                    dst.feedback_invaders_story_completed =
+                        GREATEST(dst.feedback_invaders_story_completed, src.feedback_invaders_story_completed)
+                WHERE dst.id = ?", [$guestId, $accountId]);
+
+    $guestStory = query($db, 'SELECT save_data, updated_at FROM arcade_story_saves WHERE user_id = ? AND game = ?',
+        [$guestId, FILE_BOMBER])->fetch();
+    if ($guestStory) {
+        query($db, 'INSERT INTO arcade_story_saves (user_id, game, save_data, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE
+                        save_data = IF(VALUES(updated_at) > updated_at, VALUES(save_data), save_data),
+                        updated_at = GREATEST(VALUES(updated_at), updated_at)',
+            [$accountId, FILE_BOMBER, $guestStory['save_data'], $guestStory['updated_at']]);
+    }
+    query($db, 'INSERT IGNORE INTO arcade_score_events (user_id, event_id)
+                SELECT ?, event_id FROM arcade_score_events WHERE user_id = ?', [$accountId, $guestId]);
+    query($db, 'INSERT IGNORE INTO arcade_advice (user_id, advice_date, advice_text)
+                SELECT ?, advice_date, advice_text FROM arcade_advice WHERE user_id = ?', [$accountId, $guestId]);
+    query($db, 'DELETE FROM arcade_users WHERE id = ?', [$guestId]);
+}
+
+function leaderboard(PDO $db, ?array $session, array $body): array
+{
+    $column = scoreColumn($body['gameKey'] ?? null);
+    $id = $session['user']['id'] ?? '';
+    $rows = query($db, "WITH ranked AS (
+                            SELECT id, username, $column AS score,
+                                   ROW_NUMBER() OVER (ORDER BY $column DESC, username, id) AS rank_number
+                            FROM arcade_users WHERE email IS NOT NULL AND $column > 0
+                        )
+                        SELECT id, username, score, rank_number
+                        FROM ranked WHERE rank_number <= 10 OR id = ?
+                        ORDER BY rank_number", [$id])->fetchAll();
+    $records = [];
+    $myRecord = null;
+    foreach ($rows as $row) {
+        $record = ['username' => $row['username'], 'score' => (int) $row['score'], 'rank' => (int) $row['rank_number']];
+        if ($record['rank'] <= 10) {
+            $records[] = $record;
+        }
+        if ($row['id'] === $id) {
+            $myRecord = $record;
+        }
+    }
+    return ['records' => $records, 'myRecord' => $myRecord];
+}
+
+function storyGame(array $body): string
+{
+    if (($body['game'] ?? null) !== FILE_BOMBER) {
+        invalidInput('Storia non disponibile per questo gioco.');
+    }
+    return FILE_BOMBER;
+}
+
+function loadStory(PDO $db, ?array $session, array $body): array
+{
+    $user = requireActor($session, $body);
+    $game = storyGame($body);
+    $saved = query($db, 'SELECT save_data FROM arcade_story_saves WHERE user_id = ? AND game = ?', [$user['id'], $game])->fetchColumn();
+    return ['save' => $saved === false ? null : json_decode($saved, false, 32, JSON_THROW_ON_ERROR)];
+}
+
+function isGameNumber(mixed $value): bool
+{
+    return (is_int($value) || is_float($value)) && is_finite($value) && abs($value) <= MAX_SAFE_NUMBER;
+}
+
+function isStoryGrid(mixed $grid): bool
+{
+    if (!is_array($grid) || count($grid) !== 15) {
+        return false;
+    }
+    foreach ($grid as $row) {
+        if (!is_array($row) || count($row) !== 13) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function validatedStory(mixed $save): stdClass
+{
+    if (!$save instanceof stdClass || !is_int($save->level ?? null) || $save->level < 1 || $save->level > 50
+        || !isGameNumber($save->score ?? null) || $save->score < 0
+        || !is_int($save->lives ?? null) || $save->lives <= 0
+        || !in_array($save->currentBoss ?? null, ['LAURA', 'GUIDO'], true)) {
+        invalidInput('Salvataggio della storia non valido.');
+    }
+    foreach (['maxBombs', 'bombRange', 'speed'] as $stat) {
+        if (!isGameNumber($save->playerStats->$stat ?? null)) {
+            invalidInput('Salvataggio della storia non valido.');
+        }
+    }
+    if (isset($save->board)) {
+        $board = $save->board;
+        if (!$board instanceof stdClass || !isStoryGrid($board->map ?? null) || !isStoryGrid($board->blockData ?? null)
+            || !isGameNumber($board->player->x ?? null) || !isGameNumber($board->player->y ?? null)
+            || !in_array($board->state ?? null, ['ERA_INTRO', 'playing'], true)) {
+            invalidInput('Salvataggio della storia non valido.');
+        }
+        foreach (['bombs', 'explosions', 'powerups', 'enemies'] as $key) {
+            if (!is_array($board->$key ?? null)) {
+                invalidInput('Salvataggio della storia non valido.');
+            }
+        }
+    }
+    return $save;
+}
+
+function saveStory(PDO $db, ?array $session, array $body): array
+{
+    $game = storyGame($body);
+    $save = validatedStory($body['save'] ?? null);
+    $encoded = json_encode($save, JSON_THROW_ON_ERROR);
+    transaction($db, static function () use ($db, $session, $body, $game, $encoded): void {
+        $user = lockSessionUser($db, $session, $body);
+        query($db, 'INSERT INTO arcade_story_saves (user_id, game, save_data) VALUES (?, ?, ?)
+                    ON DUPLICATE KEY UPDATE save_data = VALUES(save_data), updated_at = CURRENT_TIMESTAMP(6)',
+            [$user['id'], $game, $encoded]);
+    });
+    return ['save' => $save];
+}
+
+function clearStory(PDO $db, ?array $session, array $body): array
+{
+    $game = storyGame($body);
+    transaction($db, static function () use ($db, $session, $body, $game): void {
+        $user = lockSessionUser($db, $session, $body);
+        query($db, 'DELETE FROM arcade_story_saves WHERE user_id = ? AND game = ?', [$user['id'], $game]);
+    });
+    return ['save' => null];
+}
+
+function listAdvice(PDO $db, ?array $session, array $body): array
+{
+    $user = requireActor($session, $body);
+    $entries = query($db, 'SELECT advice_date AS `date`, advice_text AS `text`
+                          FROM arcade_advice WHERE user_id = ? ORDER BY advice_date DESC', [$user['id']])->fetchAll();
+    return ['entries' => $entries];
+}
+
+function saveAdvice(PDO $db, ?array $session, array $body): array
+{
+    $date = $body['date'] ?? null;
+    $now = time();
+    $allowed = [gmdate('Y-m-d', $now - 86400), gmdate('Y-m-d', $now), gmdate('Y-m-d', $now + 86400)];
+    if (!in_array($date, $allowed, true)) {
+        invalidInput('Data del consiglio non valida.');
+    }
+    $text = textInput($body['text'] ?? null, 180, 'Consiglio non valido.', true);
+    $entry = transaction($db, static function () use ($db, $session, $body, $date, $text): array {
+        $user = lockSessionUser($db, $session, $body);
+        query($db, 'INSERT INTO arcade_advice (user_id, advice_date, advice_text) VALUES (?, ?, ?)
+                    ON DUPLICATE KEY UPDATE advice_date = VALUES(advice_date)', [$user['id'], $date, $text]);
+        $saved = query($db, 'SELECT advice_text FROM arcade_advice WHERE user_id = ? AND advice_date = ?',
+            [$user['id'], $date])->fetchColumn();
+        return ['date' => $date, 'text' => $saved];
+    });
+    return ['entry' => $entry];
+}

@@ -18,8 +18,18 @@ const AudioManager = (function () {
   let isUnlocked = false;
   const sfxBuffers = {};
 
-  let musicMuted = localStorage.getItem('audio_music_muted') === 'true';
-  let sfxMuted = localStorage.getItem('audio_sfx_muted') === 'true';
+  function readMute(key) {
+    try { return localStorage.getItem(key) === 'true'; }
+    catch { return false; }
+  }
+
+  function saveMute(key, muted) {
+    try { localStorage.setItem(key, muted); }
+    catch { /* The preference still applies for the current page. */ }
+  }
+
+  let musicMuted = readMute('audio_music_muted');
+  let sfxMuted = readMute('audio_sfx_muted');
 
   // Crea l'UNICO motore audio per tutto
   function getContext() {
@@ -42,24 +52,24 @@ const AudioManager = (function () {
 
   // SBLOCCO AGGRESSIVO (Forzatura Motore Audio iOS)
   async function forceUnlock() {
-    if (isUnlocked) return;
     const ctx = getContext();
-    if (!ctx) return;
+    if (!ctx || ctx.state === 'closed') return;
 
-    if (ctx.state === 'suspended') {
+    if (ctx.state !== 'running') {
       try { await ctx.resume(); } catch (e) {}
     }
 
     if (ctx.state === 'running') {
-      try {
-        // Buffer silenzioso che inganna l'iPhone e accende lo speaker
-        const buffer = ctx.createBuffer(1, 1, 22050);
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        source.connect(ctx.destination);
-        source.start(0);
-        isUnlocked = true;
-      } catch (e) {}
+      if (!isUnlocked) {
+        try {
+          const buffer = ctx.createBuffer(1, 1, 22050);
+          const source = ctx.createBufferSource();
+          source.buffer = buffer;
+          source.connect(ctx.destination);
+          source.start(0);
+          isUnlocked = true;
+        } catch (e) {}
+      }
 
       // Se il file audio è già scaricato, fallo partire ORA
       if (bgmBuffer && !bgmSourceNode && !musicMuted) {
@@ -68,20 +78,12 @@ const AudioManager = (function () {
     }
   }
 
-  // Intercetta QUALUNQUE azione sullo schermo
-  const unlockEvents = ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click', 'scroll', 'keydown'];
+  const unlockEvents = ['touchend', 'pointerup', 'click', 'keydown'];
   unlockEvents.forEach(evt => {
     window.addEventListener(evt, () => {
-      if (!isUnlocked || (audioCtx && audioCtx.state === 'suspended')) forceUnlock();
+      if (!isUnlocked || audioCtx?.state !== 'running') forceUnlock();
     }, { capture: true, passive: true });
   });
-
-  // AUTO-PINGER: Tenta di forzare l'avvio ogni mezzo secondo in background
-  setInterval(() => {
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
-    }
-  }, 500);
 
   async function loadBGM() {
     const pathParts = window.location.pathname.split('/').filter(Boolean);
@@ -162,7 +164,7 @@ const AudioManager = (function () {
 
   const stopAll = () => {
     stopBGM();
-    if (audioCtx && audioCtx.state !== 'closed') audioCtx.suspend();
+    if (audioCtx && audioCtx.state !== 'closed') audioCtx.suspend().catch(() => {});
   };
 
   window.addEventListener('pagehide', stopAll);
@@ -172,11 +174,8 @@ const AudioManager = (function () {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       stopAll();
-    } else {
-      if (audioCtx && isUnlocked) {
-        audioCtx.resume();
-        if (!musicMuted && bgmBuffer && !bgmSourceNode) playBGM();
-      }
+    } else if (audioCtx && isUnlocked) {
+      void forceUnlock();
     }
   });
 
@@ -187,7 +186,7 @@ const AudioManager = (function () {
     getSfxDestination: () => { getContext(); return sfxGainNode; },
     toggleMusic: (force) => {
       musicMuted = force !== undefined ? force : !musicMuted;
-      localStorage.setItem('audio_music_muted', musicMuted);
+      saveMute('audio_music_muted', musicMuted);
       if (bgmGainNode && audioCtx) {
         bgmGainNode.gain.setValueAtTime(musicMuted ? 0 : VOLUMES.bgm, audioCtx.currentTime);
       }
@@ -197,7 +196,7 @@ const AudioManager = (function () {
     },
     toggleSFX: (force) => {
       sfxMuted = force !== undefined ? force : !sfxMuted;
-      localStorage.setItem('audio_sfx_muted', sfxMuted);
+      saveMute('audio_sfx_muted', sfxMuted);
       if (sfxGainNode && audioCtx) {
         sfxGainNode.gain.setValueAtTime(sfxMuted ? 0 : VOLUMES.sfx, audioCtx.currentTime);
       }

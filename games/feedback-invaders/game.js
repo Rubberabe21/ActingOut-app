@@ -5,26 +5,52 @@ const W = 480;
 const H = 640;
 canvas.width = W;
 canvas.height = H;
+const pilotPlayButton = { x: 92, y: H - 93, width: W - 184, height: 68 };
+const storyNextScreen = { STORY: 'RULES', RULES: 'POWERUPS_INFO', POWERUPS_INFO: 'CHAR_SELECT', ERA_INTRO: 'playing' };
+const gameStorageFallback = new Map();
 
-let joySensitivity = parseFloat(localStorage.getItem('invaders_joySens')) || 1.0;
+function readGameStorage(key) {
+  if (gameStorageFallback.has(key)) return gameStorageFallback.get(key);
+  try { return localStorage.getItem(key); }
+  catch { return null; }
+}
+
+function writeGameStorage(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    gameStorageFallback.delete(key);
+  } catch {
+    gameStorageFallback.set(key, String(value));
+  }
+}
+
+let joySensitivity = parseFloat(readGameStorage('invaders_joySens')) || 1.0;
 
 const settingsModal = document.getElementById('settingsModal');
 const btnOpenSettings = document.getElementById('btnOpenSettings');
 const btnCloseSettings = document.getElementById('btnCloseSettings');
+const settingsTitle = document.getElementById('invaders-settings-title');
 const btnExitTop = document.getElementById('btnExitTop');
 const btnMenuTop = document.getElementById('btnMenuTop');
 const sensSlider = document.getElementById('sensSlider');
 const sensValText = document.getElementById('sensValText');
 const btnToggleMusic = document.getElementById('btnToggleMusic');
 const btnToggleSfx = document.getElementById('btnToggleSfx');
+const modeMenu = document.getElementById('invaders-mode');
+const btnPlayStory = document.getElementById('btnPlayStory');
+const btnPlayEndless = document.getElementById('btnPlayEndless');
+let optionsOpen = false;
+let resumeAfterOptions = false;
 
 const btnOpenRules = document.getElementById('btnOpenRules');
 const btnCloseRules = document.getElementById('btnCloseRules');
 const rulesModal = document.getElementById('rulesModal');
+const rulesTitle = document.getElementById('invaders-rules-title');
 
 const btnOpenPerks = document.getElementById('btnOpenPerks');
 const btnClosePerks = document.getElementById('btnClosePerks');
 const perksModal = document.getElementById('perksModal');
+const perksTitle = document.getElementById('invaders-perks-title');
 
 sensSlider.value = joySensitivity;
 sensValText.innerText = joySensitivity.toFixed(2) + 'x';
@@ -37,37 +63,60 @@ const renderOptionButtons = ArcadeGameShell.bindAudioOptions(
 sensSlider.oninput = () => {
   joySensitivity = parseFloat(sensSlider.value);
   sensValText.innerText = joySensitivity.toFixed(2) + 'x';
-  localStorage.setItem('invaders_joySens', joySensitivity);
+  writeGameStorage('invaders_joySens', joySensitivity);
 };
 
 btnOpenSettings.onclick = () => {
-  if (state === 'playing') {
-    state = 'PAUSE';
-  }
+  if (optionsOpen) return;
+  optionsOpen = true;
+  resumeAfterOptions = state === 'playing';
+  if (resumeAfterOptions) state = 'PAUSE';
+  resetControls();
+  lockMenuSurface(true);
   renderOptionButtons();
-  ArcadeGameShell.showModal(settingsModal);
+  showGuidePanel(settingsModal, settingsTitle);
 };
 
 btnCloseSettings.onclick = () => {
   ArcadeGameShell.hideModal(settingsModal);
+  ArcadeGameShell.hideModal(rulesModal);
+  ArcadeGameShell.hideModal(perksModal);
+  optionsOpen = false;
+  lockMenuSurface(false);
   getAC();
-  if (state === 'PAUSE') {
-    state = 'playing';
-  }
+  if (resumeAfterOptions && state === 'PAUSE') state = 'playing';
+  resumeAfterOptions = false;
+  (state === 'playing' ? canvas : btnOpenSettings).focus?.();
 };
 
-ArcadeGameShell.bindModalTransition(btnOpenRules, settingsModal, rulesModal);
-ArcadeGameShell.bindModalTransition(btnCloseRules, rulesModal, settingsModal);
-ArcadeGameShell.bindModalTransition(btnOpenPerks, settingsModal, perksModal);
-ArcadeGameShell.bindModalTransition(btnClosePerks, perksModal, settingsModal);
+function lockMenuSurface(locked) {
+  document.querySelectorAll?.('.top-header, .control-deck, #canvas-container').forEach(element => { element.inert = locked; });
+}
+
+function bindGuideButton(button, from, to, target) {
+  button.onclick = () => {
+    ArcadeGameShell.hideModal(from);
+    showGuidePanel(to, target);
+  };
+}
+
+function showGuidePanel(modal, target) {
+  ArcadeGameShell.showModal(modal);
+  const box = modal.querySelector?.('.modal-box');
+  if (box) box.scrollTop = 0;
+  target.focus?.();
+}
+
+bindGuideButton(btnOpenRules, settingsModal, rulesModal, rulesTitle);
+bindGuideButton(btnCloseRules, rulesModal, settingsModal, btnOpenRules);
+bindGuideButton(btnOpenPerks, settingsModal, perksModal, perksTitle);
+bindGuideButton(btnClosePerks, perksModal, settingsModal, btnOpenPerks);
 
 btnMenuTop.onclick = () => {
   getAC();
-  activeBoss = null;
-  enemies = [];
-  playerBullets = [];
-  enemyBullets = [];
-  drops = [];
+  void saveScore(score);
+  resetRun();
+  modeMenu.hidden = true;
   state = 'COVER';
 };
 
@@ -184,68 +233,99 @@ const CHARACTERS = {
 const charList = ['TOMMI', 'GIAMPA', 'BRETTO'];
 let charSelectIndex = 0;
 let currentBoss = CHARACTERS.TOMMI;
-let scoreSavedForCurrentGame = false;
+const STORY_FINAL_WAVE = 50;
+const MODE_STORAGE = {
+  story: 'feedbackInvaders',
+  endless: 'feedbackInvadersEndless'
+};
+let accountStats = ArcadeScoreManager.normalizeStats();
+let endlessUnlocked = false;
+let gameMode = 'story';
+let hiScore = readHighScore(gameMode);
+let scoreSaveTask = null;
+let scoreSaveQueue = Promise.resolve();
+let gameExitTask = null;
 
-async function saveScore(finalScore) {
-  if (scoreSavedForCurrentGame) return;
-  scoreSavedForCurrentGame = true;
-
-  if (finalScore > hiScore) {
-    hiScore = finalScore;
-    localStorage.setItem('invaders_highScore', hiScore.toString());
+async function refreshProfileStats() {
+  try {
+    const user = await ArcadeApi.getSession();
+    accountStats = ArcadeScoreManager.normalizeStats(user.stats);
+    endlessUnlocked ||= accountStats.feedbackInvadersStoryCompleted;
+    hiScore = Math.max(hiScore, readHighScore(gameMode));
+  } catch (error) {
+    console.warn('Errore durante l’aggiornamento delle statistiche:', error);
   }
-  if (finalScore <= 0) return;
-
-  let rawUser = localStorage.getItem('arcade_current_user');
-  if (!rawUser) return;
-
-  const curUser = JSON.parse(rawUser);
-  await ArcadeScoreManager.saveGameScore({
-    client: supabaseClient,
-    currentUser: curUser,
-    gameKey: 'feedbackInvaders',
-    score: finalScore
-  });
 }
 
-async function exitGame(finalScore) {
-  try {
-    await saveScore(finalScore);
-  } catch (e) {
-    console.warn("Errore durante il salvataggio score:", e);
-  } finally {
-    ArcadeGameShell.navigateToHub();
-  }
+function readHighScore(mode) {
+  return accountStats[MODE_STORAGE[mode]];
+}
+
+function saveScore(finalScore, { storyCompleted = false } = {}) {
+  if (scoreSaveTask) return scoreSaveTask;
+  if (finalScore <= 0 && !storyCompleted) return scoreSaveQueue;
+
+  hiScore = Math.max(hiScore, finalScore);
+  const gameKey = MODE_STORAGE[gameMode];
+  accountStats[gameKey] = Math.max(accountStats[gameKey], finalScore);
+  scoreSaveTask = scoreSaveQueue.then(() => ArcadeScoreManager.saveGameScore({ gameKey, score: finalScore, storyCompleted }))
+    .catch(error => console.warn('Errore durante il salvataggio score:', error));
+  scoreSaveQueue = scoreSaveTask;
+  return scoreSaveTask;
+}
+
+function exitGame(finalScore) {
+  if (gameExitTask) return gameExitTask;
+  if (state === 'playing') togglePause();
+  btnExitTop.disabled = true;
+  gameExitTask = saveScore(finalScore)
+    .then(() => ArcadeGameShell.navigateToHub())
+    .catch(error => {
+      gameExitTask = null;
+      btnExitTop.disabled = false;
+      throw error;
+    });
+  return gameExitTask;
 }
 
 let state = 'COVER';
 let score = 0;
-let hiScore = parseInt(localStorage.getItem('invaders_highScore')) || 0;
 let lives = 3;
 let wave = 1;
 let currentTier = 1;
-let frame = 0;
 let deathTimer = 0;
+let waveCueTicks = 0;
+let waveCue = [];
 
 let bossWarningTimer = 0;
 let upcomingBossName = "";
 let upcomingBossWave = 0;
 
 let joyDX = 0, joyDY = 0, joyActive = false;
-let touchFire = false;
+let touchFire = false, singleShotQueued = false;
 let shakeTime = 0, shakeMag = 0;
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+const shortLandscape = window.matchMedia?.('(orientation: landscape) and (max-height: 540px)');
 
-function triggerShake(time = 12, mag = 6) { shakeTime = time; shakeMag = mag; }
+function triggerShake(time = 12, mag = 6) {
+  if (reducedMotion?.matches) return;
+  shakeTime = time;
+  shakeMag = mag;
+}
 
 let audioCtx = null;
 function getAC() {
-  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  if (audioCtx.state === 'suspended') audioCtx.resume();
+  if (!audioCtx) {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return null;
+    audioCtx = new AudioContext();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
   return audioCtx;
 }
 
 // --- EFFETTI SONORI (COLLEGATI AD AUDIOMANAGER) ---
-const isSfxAllowed = ArcadeGameShell.isSfxAllowed;
+const isSfxAllowed = () => Boolean(window.AudioContext || window.webkitAudioContext) && ArcadeGameShell.isSfxAllowed();
 
 function sfxShoot() {
   if (!isSfxAllowed()) return;
@@ -325,50 +405,82 @@ function sfxPlayerHit() {
   triggerShake(16, 10);
 }
 
-let lastMenuAdvanceTime = 0;
 function advanceMenuState() {
-  const now = Date.now();
-  if (now - lastMenuAdvanceTime < 250) return;
-  lastMenuAdvanceTime = now;
-
-  getAC();
+  if (optionsOpen) return;
   if (state === 'COVER') {
-    state = 'STORY';
-  } else if (state === 'STORY') {
-    state = 'RULES';
-  } else if (state === 'RULES') {
-    state = 'POWERUPS_INFO';
-  } else if (state === 'POWERUPS_INFO') {
-    state = 'CHAR_SELECT';
+    if (endlessUnlocked) openModeMenu();
+    else selectMode('story');
   } else if (state === 'CHAR_SELECT') {
     selectBoss(charList[charSelectIndex]);
-  } else if (state === 'ERA_INTRO') {
-    state = 'playing';
-  } else if (state === 'gameover') {
-    state = 'CHAR_SELECT';
+  } else if (storyNextScreen[state]) {
+    resetControls();
+    state = storyNextScreen[state];
   }
 }
 
+function openModeMenu() {
+  state = 'MODE_SELECT';
+  modeMenu.hidden = false;
+  btnPlayStory.focus?.();
+}
+
+function selectMode(mode) {
+  if (mode === 'endless' && !endlessUnlocked) return;
+  gameMode = mode;
+  hiScore = readHighScore(mode);
+  modeMenu.hidden = true;
+  state = mode === 'story' ? 'STORY' : 'CHAR_SELECT';
+  canvas.focus?.();
+}
+
+function stepCharacter(direction) {
+  charSelectIndex = (charSelectIndex + direction + charList.length) % charList.length;
+}
+
+btnPlayStory.onclick = () => selectMode('story');
+btnPlayEndless.onclick = () => selectMode('endless');
+
 const keys = {};
 document.addEventListener('keydown', e => {
-  keys[e.code] = true;
-  getAC();
-  if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO'].includes(state)) {
-    if (e.code === 'Space' || e.code === 'Enter') advanceMenuState();
+  const { code, repeat } = e;
+  if (optionsOpen) {
+    if (code === 'Escape' && !repeat) btnCloseSettings.onclick();
+    return;
   }
-  else if (state === 'CHAR_SELECT') {
-    if (e.code === 'ArrowLeft' || e.code === 'KeyA') charSelectIndex = (charSelectIndex - 1 + 3) % 3;
-    if (e.code === 'ArrowRight' || e.code === 'KeyD') charSelectIndex = (charSelectIndex + 1) % 3;
-    if (e.code === 'Space' || e.code === 'Enter') advanceMenuState();
+  if (state === 'MODE_SELECT') {
+    if (code === 'Escape' && !repeat) {
+      modeMenu.hidden = true;
+      state = 'COVER';
+    } else if (code.startsWith('Arrow')) {
+      e.preventDefault();
+      (document.activeElement === btnPlayStory ? btnPlayEndless : btnPlayStory).focus?.();
+    }
+    return;
   }
-  else if (state === 'ERA_INTRO' && (e.code === 'Space' || e.code === 'Enter')) {
-    state = 'playing';
+  if ((code === 'KeyP' || code === 'Escape') && (state === 'playing' || state === 'PAUSE')) {
+    if (!repeat) togglePause();
+    return;
   }
-  else if (state === 'gameover' && (e.code === 'Space' || e.code === 'Enter')) {
-    state = 'CHAR_SELECT';
+  const confirm = code === 'Space' || code === 'Enter';
+  if (confirm && e.target?.closest?.('button, input, select, textarea')) return;
+
+  if (state === 'COVER' || state === 'CHAR_SELECT' || storyNextScreen[state]) {
+    if (confirm) {
+      e.preventDefault?.();
+      if (!repeat) {
+        getAC();
+        advanceMenuState();
+      }
+    } else if (state === 'CHAR_SELECT') {
+      if (code === 'ArrowLeft' || code === 'KeyA') stepCharacter(-1);
+      if (code === 'ArrowRight' || code === 'KeyD') stepCharacter(1);
+    }
+    return;
   }
-  else if ((e.code === 'KeyP' || e.code === 'Escape') && (state === 'playing' || state === 'PAUSE')) {
-    state = state === 'playing' ? 'PAUSE' : 'playing';
+  if (state === 'playing') {
+    keys[code] = true;
+    if (code.startsWith('Arrow') || code === 'Space') e.preventDefault?.();
+    getAC();
   }
 });
 document.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -376,6 +488,29 @@ function keyPressed(code) { return !!keys[code]; }
 
 const joyZone = document.getElementById('joyZone');
 const joyKnob = document.getElementById('joyKnob');
+let joyPointerId = null;
+let firePointerId = null;
+
+function resetControls() {
+  for (const code of Object.keys(keys)) delete keys[code];
+  releaseFire();
+  singleShotQueued = false;
+  resetJoy();
+}
+
+function togglePause() {
+  resetControls();
+  state = state === 'playing' ? 'PAUSE' : 'playing';
+}
+
+window.addEventListener?.('blur', () => {
+  if (state === 'playing') togglePause();
+  else resetControls();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state === 'playing') togglePause();
+});
 
 function handleJoyMove(clientX, clientY) {
   const rect = joyZone.getBoundingClientRect();
@@ -399,45 +534,65 @@ function handleJoyMove(clientX, clientY) {
   joyDY = (dy / maxRadius) * joySensitivity;
 }
 
-function resetJoy() {
+function resetJoy(event) {
+  if (event && event.pointerId !== joyPointerId) return;
+  joyPointerId = null;
   joyActive = false;
   joyDX = 0; joyDY = 0;
   joyKnob.style.transform = `translate(-50%, -50%)`;
 }
 
 joyZone.addEventListener('pointerdown', e => {
+  if ((e.button ?? 0) !== 0 || state !== 'playing' || optionsOpen || joyPointerId !== null) return;
+  joyPointerId = e.pointerId;
   joyActive = true;
-  joyZone.setPointerCapture(e.pointerId);
+  joyZone.setPointerCapture?.(e.pointerId);
   getAC();
   handleJoyMove(e.clientX, e.clientY);
 });
 
 joyZone.addEventListener('pointermove', e => {
-  if (joyActive) handleJoyMove(e.clientX, e.clientY);
+  if (joyActive && e.pointerId === joyPointerId) handleJoyMove(e.clientX, e.clientY);
 });
 
 joyZone.addEventListener('pointerup', resetJoy);
 joyZone.addEventListener('pointercancel', resetJoy);
+joyZone.addEventListener('lostpointercapture', resetJoy);
+joyZone.addEventListener('pointerleave', e => { if (!joyZone.hasPointerCapture?.(e.pointerId)) resetJoy(e); });
 
-function bindFireBtn(id) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  const press = (e) => {
-    if (e) e.preventDefault();
-    getAC();
-    if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'ERA_INTRO'].includes(state)) {
-      advanceMenuState();
-      return;
-    }
-    touchFire = true;
-  };
-  const release = (e) => { if (e) e.preventDefault(); touchFire = false; };
-  el.addEventListener('pointerdown', press);
-  el.addEventListener('touchstart', press, { passive: false });
-  el.addEventListener('pointerup', release);
-  el.addEventListener('touchend', release);
+function releaseFire(event) {
+  if (event && event.pointerId !== firePointerId) return;
+  firePointerId = null;
+  touchFire = false;
 }
-bindFireBtn('btnFire');
+
+function cancelFire(event) {
+  if (event.pointerId === firePointerId) singleShotQueued = false;
+  releaseFire(event);
+}
+
+const btnFire = document.getElementById('btnFire');
+btnFire.addEventListener('pointerdown', e => {
+  if ((e.button ?? 0) !== 0 || optionsOpen || state !== 'playing' || firePointerId !== null) return;
+  e.preventDefault();
+  getAC();
+  firePointerId = e.pointerId;
+  btnFire.setPointerCapture?.(e.pointerId);
+  touchFire = true;
+  singleShotQueued = true;
+});
+btnFire.addEventListener('pointerup', releaseFire);
+btnFire.addEventListener('pointercancel', cancelFire);
+btnFire.addEventListener('lostpointercapture', cancelFire);
+btnFire.addEventListener('pointerleave', e => { if (!btnFire.hasPointerCapture?.(e.pointerId)) cancelFire(e); });
+btnFire.addEventListener('click', event => {
+  if (optionsOpen) return;
+  getAC();
+  if (state === 'playing') {
+    if (event.detail === 0) singleShotQueued = true;
+  } else if (state === 'PAUSE') togglePause();
+  else advanceMenuState();
+});
 
 function selectBoss(bossKey) {
   currentBoss = CHARACTERS[bossKey];
@@ -479,16 +634,17 @@ const player = {
     if (!this.alive) return;
 
     let spd = currentBoss.speed;
-    if (this.lagTimer > 0) { spd *= 0.5; this.lagTimer--; }
+    if (this.lagTimer > 0) spd *= 0.5;
 
     if (joyActive) {
       this.x += joyDX * spd;
       this.y += joyDY * spd;
     } else {
-      if (keyPressed('ArrowLeft')  || keyPressed('KeyA')) this.x -= spd;
-      if (keyPressed('ArrowRight') || keyPressed('KeyD')) this.x += spd;
-      if (keyPressed('ArrowUp')    || keyPressed('KeyW')) this.y -= spd;
-      if (keyPressed('ArrowDown')  || keyPressed('KeyS')) this.y += spd;
+      const dx = Number(keyPressed('ArrowRight') || keyPressed('KeyD')) - Number(keyPressed('ArrowLeft') || keyPressed('KeyA'));
+      const dy = Number(keyPressed('ArrowDown') || keyPressed('KeyS')) - Number(keyPressed('ArrowUp') || keyPressed('KeyW'));
+      const length = Math.hypot(dx, dy) || 1;
+      this.x += (dx / length) * spd;
+      this.y += (dy / length) * spd;
     }
 
     this.x = Math.max(this.w / 2, Math.min(W - this.w / 2, this.x));
@@ -502,7 +658,7 @@ const player = {
     if (this.lagTimer > 0)    this.lagTimer--;
     if (this.jamTimer > 0)    this.jamTimer--;
 
-    let wantsToShoot = keyPressed('Space') || keyPressed('KeyZ') || touchFire;
+    let wantsToShoot = keyPressed('Space') || keyPressed('KeyZ') || touchFire || singleShotQueued;
     if (this.jamTimer > 0) wantsToShoot = false;
 
     if (wantsToShoot && this.shootTimer === 0) {
@@ -525,6 +681,7 @@ const player = {
       }
 
       this.shootTimer = cd;
+      singleShotQueued = false;
       sfxShoot();
     }
   },
@@ -714,20 +871,20 @@ class Enemy {
 
   update() {
     this.t++;
-    const speed = 0.8 + wave * 0.04;
+    const speed = 0.8 + Math.min(wave, 100) * 0.04;
     if (this.type === 'grunt')        { this.y += speed;       this.x += Math.sin(this.t * 0.04) * 1.5; }
     else if (this.type === 'shooter') { this.y += speed * 0.6;  this.x += Math.sin(this.t * 0.03 + this.x) * 1.8; }
     else if (this.type === 'tank')    { this.y += speed * 0.4;  this.x += Math.cos(this.t * 0.02) * 1.2; }
 
     this.x = Math.max(this.w / 2, Math.min(W - this.w / 2, this.x));
-    if (this.y > H + 50) this.dead = true;
+    if (this.y > H + 50) { this.dead = true; return; }
 
     if (this.canShoot) {
       this.shootTimer--;
       if (this.shootTimer <= 0) {
         this.shootTimer = Math.max(45, 120 - wave * 1.5);
         const dx = player.x - this.x, dy = player.y - this.y;
-        const dist = Math.hypot(dx, dy) || 1, spd = 2.5 + wave * 0.05;
+        const dist = Math.hypot(dx, dy) || 1, spd = 2.5 + Math.min(wave, 100) * 0.05;
         enemyBullets.push(new Bullet(this.x, this.y + this.h / 2, (dx/dist)*spd, (dy/dist)*spd, this.color, 6, 6));
       }
     }
@@ -930,6 +1087,14 @@ let enemies = [];
 let activeBoss = null;
 let spawnQueue = [];
 
+const ERA_NAMES = ['BRIEF E FEEDBACK', 'RENDER E SCADENZE', 'CAOS CORPORATE', 'CAOS TECH', 'APOCALISSE CONSEGNA'];
+
+function clearBossWarning() {
+  bossWarningTimer = 0;
+  upcomingBossName = '';
+  upcomingBossWave = 0;
+}
+
 function getBossNameByWave(w) {
   let idx = ((Math.floor(w / 10) - 1) % 5) + 1;
   if (idx === 1) return "LOOP REVISIONI INFINITE";
@@ -940,10 +1105,18 @@ function getBossNameByWave(w) {
 }
 
 function buildWave(w) {
-  let newTier = w <= 10 ? 1 : w <= 20 ? 2 : w <= 30 ? 3 : w <= 40 ? 4 : 5;
-  if (w === 1 || newTier !== currentTier) {
-    currentTier = newTier;
-    state = 'ERA_INTRO';
+  clearBossWarning();
+  const newTier = Math.min(ERA_NAMES.length, Math.ceil(w / 10));
+  const startsEra = w === 1 || newTier !== currentTier;
+  currentTier = newTier;
+  if (gameMode === 'story' && startsEra) state = 'ERA_INTRO';
+
+  if (w === 1) {
+    waveCue = ['FRECCE O JOYSTICK PER MUOVERTI', 'TIENI PREMUTO SPAZIO O SPARO'];
+    waveCueTicks = 230;
+  } else if (gameMode === 'endless' && startsEra) {
+    waveCue = [`ERA ${newTier} · ${ERA_NAMES[newTier - 1]}`];
+    waveCueTicks = 110;
   }
 
   if (w % 10 === 0) {
@@ -1012,12 +1185,22 @@ function buildWave(w) {
 }
 
 function spawnWaveEnemies() {
-  if (bossWarningTimer > 0) return;
+  if (bossWarningTimer > 0) {
+    bossWarningTimer--;
+    if (bossWarningTimer === 0) {
+      activeBoss = new Boss(upcomingBossWave);
+      clearBossWarning();
+      triggerShake(20, 8);
+    }
+    return;
+  }
 
   if (spawnQueue.length === 0 && enemies.length === 0 && (!activeBoss || activeBoss.dead)) {
+    if (storyBossDefeated()) { finishStory(); return; }
     if (activeBoss && activeBoss.dead) activeBoss = null;
     wave++;
     spawnQueue = buildWave(wave);
+    if (state !== 'playing') return;
   }
   for (let i = spawnQueue.length - 1; i >= 0; i--) {
     const e = spawnQueue[i]; e.delay--;
@@ -1029,12 +1212,30 @@ function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
   return Math.abs(ax - bx) < (aw + bw) / 2 && Math.abs(ay - by) < (ah + bh) / 2;
 }
 
+function storyBossDefeated() {
+  return gameMode === 'story' && wave === STORY_FINAL_WAVE && activeBoss?.dead;
+}
+
+function finishStory() {
+  if (state !== 'playing') return;
+  endlessUnlocked = true;
+  resetControls();
+  state = 'victory';
+  void saveScore(score, { storyCompleted: true });
+  ArcadeGameShell.showEndActions({
+    retryLabel: 'SCEGLI MODALITÀ',
+    onRetry: openModeMenu,
+    onExit: () => exitGame(score)
+  });
+}
+
 function checkCollisions() {
   for (const b of playerBullets) {
     if (b.dead) continue;
     if (activeBoss && !activeBoss.dead && rectsOverlap(b.x, b.y, b.w, b.h, activeBoss.x, activeBoss.y, activeBoss.w, activeBoss.h)) {
       b.dead = true;
       activeBoss.hit();
+      if (storyBossDefeated()) { finishStory(); return; }
       continue;
     }
     for (const e of enemies) {
@@ -1066,15 +1267,22 @@ function checkCollisions() {
     }
   }
 
-  if (player.alive && player.invTimer === 0) {
+  if (player.alive && player.invTimer === 0 && player.shieldTimer === 0) {
     for (const b of enemyBullets) {
       if (b.dead) continue;
-      if (rectsOverlap(b.x, b.y, b.w, b.h, player.x, player.y, player.w - 10, player.h - 10)) { b.dead = true; hitPlayer(); }
+      if (rectsOverlap(b.x, b.y, b.w, b.h, player.x, player.y, player.w - 10, player.h - 10)) {
+        b.dead = true;
+        hitPlayer();
+        return;
+      }
     }
     for (const e of enemies) {
       if (e.dead) continue;
       if (rectsOverlap(player.x, player.y, player.w - 6, player.h - 6, e.x, e.y, e.w - 6, e.h - 6)) {
-        e.dead = true; spawnExplosion(e.x, e.y, e.color, 20); hitPlayer();
+        e.dead = true;
+        spawnExplosion(e.x, e.y, e.color, 20);
+        hitPlayer();
+        return;
       }
     }
     if (activeBoss && !activeBoss.dead && rectsOverlap(player.x, player.y, player.w - 6, player.h - 6, activeBoss.x, activeBoss.y, activeBoss.w - 10, activeBoss.h - 10)) {
@@ -1084,90 +1292,151 @@ function checkCollisions() {
 }
 
 function hitPlayer() {
+  if (!player.alive || player.invTimer > 0 || player.shieldTimer > 0 || state !== 'playing') return;
   lives--;
   spawnExplosion(player.x, player.y, currentBoss.primary, 25);
   sfxPlayerHit();
   if (lives <= 0) {
-    player.alive = false; state = 'dead'; deathTimer = 100;
+    player.alive = false; state = 'dead'; deathTimer = 45;
   } else { player.invTimer = 120; }
 }
 
+const invadersColors = {
+  space: '#090b1e', panel: '#131730', line: '#454976',
+  violet: '#ba9aff', amber: '#ffcf82', text: '#f3f0ff', muted: '#c6c4df'
+};
+const displayFont = size => `800 ${size}px "Invaders Display", Arial, sans-serif`;
+const copyFont = size => `700 ${size}px "Invaders Copy", Arial, sans-serif`;
+const telemetryFont = size => `700 ${size}px "Courier New", monospace`;
+
+function drawInterfacePanel(x, y, width, height, accent = invadersColors.violet) {
+  ctx.save();
+  ctx.fillStyle = invadersColors.panel;
+  ctx.strokeStyle = invadersColors.line;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = accent;
+  ctx.fillRect(x + 8, y, 34, 2);
+  ctx.restore();
+}
+
+function drawBriefingBackground() {
+  ctx.save();
+  ctx.fillStyle = invadersColors.space;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#242747';
+  ctx.lineWidth = 1;
+  for (const radius of [54, 95, 136]) {
+    ctx.beginPath();
+    ctx.arc(W - 44, 94, radius, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#272a4b';
+  ctx.fillRect(15, 15, 28, 1);
+  ctx.fillRect(15, 15, 1, 25);
+  ctx.fillRect(W - 43, H - 15, 28, 1);
+  ctx.fillRect(W - 16, H - 39, 1, 25);
+  ctx.restore();
+}
+
+function drawScreenHeading(text, y, size = 34, color = invadersColors.text) {
+  ctx.save();
+  ctx.font = displayFont(size);
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, W / 2, y, W - 44);
+  ctx.restore();
+}
+
+function drawContinuePrompt(label, hint, y = H - 52, size = 26) {
+  drawScreenHeading(label, y, size, invadersColors.amber);
+  drawCrispText(hint, W / 2, y + 24, copyFont(15), invadersColors.muted, 'center', null);
+}
+
 function drawHUD() {
-  ctx.fillStyle = currentBoss.primary; ctx.font = 'bold 15px Courier New';
-  ctx.textAlign = 'left';   ctx.fillText(`${currentBoss.name}`, 10, 24);
-  ctx.fillStyle = '#ffff00'; ctx.fillText(`PTS ${score}`, 10, 44);
+  ctx.save();
+  ctx.fillStyle = 'rgba(9, 11, 30, 0.72)';
+  ctx.fillRect(0, 0, W, 54);
+  ctx.fillStyle = invadersColors.line;
+  ctx.fillRect(0, 54, W, 1);
+
+  ctx.fillStyle = invadersColors.text;
+  ctx.font = displayFont(19);
+  ctx.textAlign = 'left';
+  ctx.fillText(currentBoss.name, 12, 23);
+  ctx.fillStyle = invadersColors.amber;
+  ctx.font = telemetryFont(15);
+  ctx.fillText(`PTS ${score}`, 12, 43, 155);
 
   if (!activeBoss && bossWarningTimer <= 0) {
-    ctx.textAlign = 'center'; ctx.font = 'bold 16px Courier New'; ctx.fillText(`STAGE ${wave}`, W / 2, 26);
+    ctx.textAlign = 'center';
+    ctx.font = telemetryFont(16);
+    ctx.fillStyle = invadersColors.violet;
+    ctx.fillText(gameMode === 'story' ? `ONDATA ${wave}/${STORY_FINAL_WAVE}` : `ONDATA ${wave} · ∞`, W / 2, 26, 162);
   }
 
-  ctx.textAlign = 'right';  ctx.font = 'bold 14px Courier New'; ctx.fillText(`REC ${hiScore}`, W - 10, 26);
+  ctx.textAlign = 'right';
+  ctx.font = telemetryFont(14);
+  ctx.fillStyle = invadersColors.muted;
+  ctx.fillText(`REC ${hiScore}`, W - 12, 23, 140);
 
+  const lifeSpacing = Math.min(20, 286 / Math.max(1, lives));
   for (let i = 0; i < lives; i++) {
-    ctx.fillStyle = currentBoss.primary;
-    ctx.fillRect(W - 22 - (i * 20), 38, 14, 14);
+    ctx.fillStyle = invadersColors.violet;
+    ctx.fillRect(W - 24 - (i * lifeSpacing), 37, Math.min(12, lifeSpacing * 0.65), 8);
   }
 
   if (bossWarningTimer > 0) {
-    bossWarningTimer--;
+    drawInterfacePanel(24, H / 2 - 63, W - 48, 126, invadersColors.amber);
+    drawScreenHeading('WARNING // MEGA BOSS', H / 2 - 33, 25, invadersColors.amber);
+    drawScreenHeading(upcomingBossName, H / 2 + 5, 29);
+    drawCrispText('PREPARATI ALLA BATTAGLIA...', W / 2, H / 2 + 40, copyFont(16), invadersColors.muted, 'center', null);
+  } else if (waveCueTicks > 0 && state === 'playing') {
+    drawInterfacePanel(12, 59, W - 24, 16 + waveCue.length * 22);
+    waveCue.forEach((line, index) => {
+      drawCrispText(line, W / 2, 78 + index * 22, copyFont(18), invadersColors.text, 'center', null);
+    });
+  }
+  ctx.restore();
+}
 
-    ctx.save();
-    ctx.fillStyle = 'rgba(255, 0, 85, 0.92)';
-    ctx.fillRect(0, H / 2 - 60, W, 120);
-    ctx.strokeStyle = '#ffea00';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(0, H / 2 - 60, W, 120);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 18px Courier New';
-    ctx.textAlign = 'center';
-    ctx.fillText('WARNING // MEGA BOSS', W / 2, H / 2 - 24);
-
-    ctx.fillStyle = '#ffea00';
-    ctx.font = '900 20px Courier New';
-    ctx.fillText(upcomingBossName, W / 2, H / 2 + 14);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 13px Courier New';
-    ctx.fillText('PREPARATI ALLA BATTAGLIA...', W / 2, H / 2 + 42);
-    ctx.restore();
-
-    if (bossWarningTimer === 0) {
-      activeBoss = new Boss(upcomingBossWave);
-      triggerShake(20, 8);
+function drawWrappedText(text, x, y, maxWidth, font, color, lineHeight, align = 'center') {
+  ctx.save();
+  ctx.font = font;
+  const lines = [];
+  let line = '';
+  for (const word of text.split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
     }
   }
+  if (line) lines.push(line);
+  ctx.restore();
+
+  lines.forEach((value, index) => drawCrispText(value, x, y + index * lineHeight, font, color, align, null));
 }
 
 function drawEraLegend() {
   if (state !== 'ERA_INTRO') return;
 
-  ctx.save();
-  ctx.fillStyle = 'rgba(6, 2, 18, 0.94)';
-  ctx.fillRect(0, 0, W, H);
+  drawBriefingBackground();
 
-  ctx.fillStyle = '#0e051b';
-  ctx.beginPath();
-  ctx.roundRect(16, 70, 448, 520, 16);
-  ctx.fill();
-  ctx.strokeStyle = '#ffea00';
-  ctx.lineWidth = 3;
-  ctx.stroke();
+  const title = currentTier === 1 ? "ERA 1: BRIEF & FEEDBACK" :
+                currentTier === 2 ? "ERA 2: RENDER & SCADENZE" :
+                currentTier === 3 ? "ERA 3: CAOS CORPORATE" :
+                currentTier === 4 ? "ERA 4: CAOS TECH & SOFTWARE" :
+                "ERA 5: APOCALISSE CONSEGNA";
 
-  let title = currentTier === 1 ? "ERA 1: BRIEF & FEEDBACK" :
-              currentTier === 2 ? "ERA 2: RENDER & SCADENZE" :
-              currentTier === 3 ? "ERA 3: CAOS CORPORATE" :
-              currentTier === 4 ? "ERA 4: CAOS TECH & SOFTWARE" :
-              "ERA 5: APOCALISSE CONSEGNA";
-
-  ctx.fillStyle = '#ffea00';
-  ctx.font = '900 20px "Courier New", monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText(title, W / 2, 110);
-
-  ctx.fillStyle = '#ff0055';
-  ctx.font = 'bold 15px "Courier New", monospace';
-  ctx.fillText("ATTENZIONE! NUOVI INCUBI RILEVATI:", W / 2, 140);
+  drawScreenHeading(title, 104);
+  drawCrispText('ATTENZIONE! NUOVI INCUBI RILEVATI:', W / 2, 142, copyFont(17), invadersColors.violet, 'center', null);
 
   const legendList = currentTier === 1 ? [
     { code: "[BASE]", name: "BRIEF CONFUSO", desc: "Movimento rapido e imprevedibile", col: "#ff0055" },
@@ -1192,126 +1461,79 @@ function drawEraLegend() {
   ];
 
   legendList.forEach((item, idx) => {
-    let boxY = 170 + (idx * 115);
-
-    ctx.fillStyle = '#160a2c';
-    ctx.beginPath();
-    ctx.roundRect(30, boxY, 420, 100, 12);
-    ctx.fill();
-    ctx.strokeStyle = item.col;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+    const boxY = 170 + (idx * 115);
+    drawInterfacePanel(30, boxY, 420, 100, item.col);
 
     const enemyImg = ASSETS[item.name];
     if (enemyImg && enemyImg.complete && enemyImg.naturalWidth !== 0) {
       ctx.drawImage(enemyImg, 45, boxY + 25, 50, 50);
     } else {
-      ctx.fillStyle = item.col;
-      ctx.font = 'bold 15px "Courier New", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(item.code, 68, boxY + 50);
+      drawCrispText(item.code, 68, boxY + 50, telemetryFont(13), invadersColors.violet, 'center', null);
     }
 
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = item.col;
-    ctx.font = 'bold 16px "Courier New", monospace';
-    ctx.fillText(item.name, 110, boxY + 38);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '13px "Courier New", monospace';
-    ctx.fillText(item.desc, 110, boxY + 68);
+    drawWrappedText(item.name, 110, boxY + 29, 320, displayFont(24), invadersColors.text, 22, 'left');
+    drawWrappedText(item.desc, 110, boxY + 64, 320, copyFont(18), invadersColors.muted, 21, 'left');
   });
 
-  if (Math.floor(frame / 40) % 2 === 0) {
-    ctx.fillStyle = '#ffea00';
-    ctx.font = '900 18px "Courier New", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('CONTINUA ►', W / 2, 562);
-  }
-
-  ctx.restore();
+  drawContinuePrompt('CONTINUA ►', 'TOCCA O PREMI INVIO', 553);
 }
 
 function drawScreens() {
-  if (state === 'COVER') {
+  if (state === 'COVER' || state === 'MODE_SELECT') {
     if (imgCover && imgCover.complete && imgCover.naturalWidth !== 0) {
       ctx.drawImage(imgCover, 0, 0, W, H);
     } else {
-      ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = '#ff0055';
-      ctx.font = '900 34px Courier New';
-      ctx.textAlign = 'center';
-      ctx.fillText('FEEDBACK INVADERS', W / 2, 240);
-      ctx.fillStyle = '#ffea00';
-      ctx.font = 'bold 20px Courier New';
-      ctx.fillText('AGENCY ARCADE', W / 2, 280);
+      drawBriefingBackground();
+      drawScreenHeading('FEEDBACK INVADERS', 240, 46);
+      drawScreenHeading('AGENCY ARCADE', 280, 24, invadersColors.violet);
     }
 
-    if (Math.floor(frame / 45) % 2 === 0) {
-      ctx.fillStyle = '#00ccff';
-      ctx.font = '900 18px Courier New';
-      ctx.textAlign = 'center';
-      ctx.fillText('PREMI SPARO PER COMINCIARE ►', W / 2, H - 35);
+    if (state === 'COVER') {
+      drawInterfacePanel(82, H - 113, W - 164, 83, invadersColors.amber);
+      drawContinuePrompt('PREMI SPARO PER COMINCIARE ►', 'OPPURE TOCCA O PREMI INVIO', H - 82, 22);
     }
     return;
   }
 
   if (state === 'STORY') {
-    ctx.fillStyle = 'rgba(6, 6, 20, 0.98)'; ctx.fillRect(0, 0, W, H);
+    drawBriefingBackground();
+    drawScreenHeading('LA STORIA', 82, 44);
+    drawInterfacePanel(20, 116, 440, 416);
 
-    ctx.fillStyle = '#ffea00'; ctx.font = '900 32px Courier New'; ctx.textAlign = 'center';
-    ctx.fillText('LA STORIA', W/2, 85);
+    const storyFont = copyFont(25);
+    drawWrappedText('Tre coordinatori d\'agenzia.', W / 2, 177, 400, storyFont, invadersColors.text, 28);
+    drawWrappedText('Un\'unica grande missione.', W / 2, 212, 400, storyFont, invadersColors.text, 28);
 
-    ctx.beginPath(); ctx.fillStyle = '#120a28'; ctx.roundRect(20, 115, 440, 440, 16); ctx.fill();
-    ctx.strokeStyle = '#ff0055'; ctx.lineWidth = 3; ctx.stroke();
+    drawWrappedText('Un\'invasione incessante di', W / 2, 280, 400, storyFont, invadersColors.violet, 28);
+    drawWrappedText('brief assurdi, feedback tossici', W / 2, 315, 400, storyFont, invadersColors.violet, 28);
+    drawWrappedText('e scadenze da incubo!', W / 2, 350, 400, storyFont, invadersColors.violet, 28);
 
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 20px Courier New'; ctx.textAlign = 'center';
-    ctx.fillText('Tre coordinatori d\'agenzia.', W/2, 170);
-    ctx.fillText('Un\'unica grande missione.', W/2, 210);
+    drawWrappedText('Pilota il tuo capo e salva', W / 2, 418, 400, storyFont, invadersColors.text, 28);
+    drawWrappedText('lo studio dal caos totale!', W / 2, 453, 400, storyFont, invadersColors.text, 28);
 
-    ctx.fillStyle = '#ffea00';
-    ctx.fillText('Un\'invasione incessante di', W/2, 275);
-    ctx.fillText('brief assurdi, feedback tossici', W/2, 315);
-    ctx.fillText('e scadenze da incubo!', W/2, 355);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('Pilota il tuo capo e salva', W/2, 420);
-    ctx.fillText('lo studio dal caos totale!', W/2, 460);
-
-    if (Math.floor(frame / 40) % 2 === 0) {
-      ctx.fillStyle = '#ffea00';
-      ctx.font = '900 20px Courier New';
-      ctx.fillText('CONTINUA ►', W/2, H - 35);
-    }
+    drawContinuePrompt('CONTINUA ►', 'TOCCA O PREMI INVIO');
     return;
   }
 
   if (state === 'RULES') {
-    ctx.fillStyle = '#060614'; ctx.fillRect(0, 0, W, H);
+    drawBriefingBackground();
 
     const drawRuleCard = (y, color, title, action, drawVisual) => {
       ctx.save();
-      ctx.fillStyle = '#101228';
-      ctx.beginPath(); ctx.roundRect(16, y, W - 32, 110, 12); ctx.fill();
-      ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke();
-      ctx.fillStyle = color; ctx.fillRect(16, y, 8, 110);
+      drawInterfacePanel(16, y, W - 32, 110, color);
 
-      // Immagini/Icone a sinistra
       drawVisual(75, y + 55);
 
-      // Testi ingranditi a destra
-      drawCrispText(title, 145, y + 40, '900 18px Courier New', color, 'left');
-      drawCrispText(action, 145, y + 70, '900 13px Courier New', '#ffffff', 'left');
+      drawWrappedText(title, 145, y + 29, 300, displayFont(25), invadersColors.text, 22, 'left');
+      drawWrappedText(action, 145, y + 65, 300, copyFont(18), invadersColors.muted, 21, 'left');
       ctx.restore();
     };
 
-    drawCrispText('COME SI GIOCA', W / 2, 26, '900 27px Courier New', '#00f0ff');
-    drawCrispText('3 COSE DA RICORDARE', W / 2, 50, '900 13px Courier New', '#ffffff');
+    drawScreenHeading('COME SI GIOCA', 22, 33);
+    drawCrispText('3 COSE DA RICORDARE', W / 2, 50, copyFont(15), invadersColors.violet, 'center', null);
 
     // Card 1: Nemici
-    drawRuleCard(68, '#ffea00', 'DISTRUGGI GLI INCUBI', 'SPARA AI NEMICI PRIMA CHE SCENDANO', (x, y) => {
+    drawRuleCard(68, invadersColors.violet, 'DISTRUGGI GLI INCUBI', 'SPARA AI NEMICI PRIMA CHE SCENDANO', (x, y) => {
       ctx.imageSmoothingEnabled = false;
       const enemiesList = [
         { img: ASSETS["BRIEF CONFUSO"], x: x - 22, y: y - 14 },
@@ -1328,7 +1550,7 @@ function drawScreens() {
     });
 
     // Card 2: Boss
-    drawRuleCard(192, '#ff0055', 'AFFRONTA I BOSS', 'BATTI I MEGA BOSS OGNI 10 ONDATE', (x, y) => {
+    drawRuleCard(192, invadersColors.amber, 'AFFRONTA I BOSS', 'BATTI I MEGA BOSS OGNI 10 ONDATE', (x, y) => {
       ctx.imageSmoothingEnabled = false;
       if (ASSETS.BOSS_1?.complete && ASSETS.BOSS_1.naturalWidth) {
         ctx.drawImage(ASSETS.BOSS_1, x - 30, y - 30, 60, 60);
@@ -1338,7 +1560,7 @@ function drawScreens() {
     });
 
     // Card 3: Powerup
-    drawRuleCard(316, '#00ffcc', 'RACCOGLI I BONUS', 'POTENZIA ARME, SCUDI ED ENERGIA', (x, y) => {
+    drawRuleCard(316, invadersColors.violet, 'RACCOGLI I BONUS', 'POTENZIA ARME, SCUDI ED ENERGIA', (x, y) => {
       ctx.imageSmoothingEnabled = false;
       const bonusLayout = [
         { img: ASSETS.BOOST, x: x - 22, y: y - 14 },
@@ -1354,36 +1576,28 @@ function drawScreens() {
 
     // Riquadro Comandi
     ctx.save();
-    ctx.fillStyle = '#17102d';
-    ctx.beginPath(); ctx.roundRect(16, 440, W - 32, 110, 12); ctx.fill();
-    ctx.strokeStyle = '#9d5cff'; ctx.lineWidth = 2.5; ctx.stroke();
+    drawInterfacePanel(16, 440, W - 32, 110);
 
     const controlsY = 485;
-    ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = 3;
-    ctx.fillStyle = '#0a0318';
+    ctx.strokeStyle = invadersColors.line; ctx.lineWidth = 1.5;
+    ctx.fillStyle = invadersColors.space;
     ctx.beginPath(); ctx.arc(110, controlsY, 28, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#ff007f';
+    ctx.fillStyle = invadersColors.violet;
     ctx.beginPath(); ctx.arc(104, controlsY - 5, 12, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke();
-    drawCrispText('MUOVITI', 110, controlsY + 42, '900 14px Courier New', '#ffffff');
+    drawCrispText('MUOVITI', 110, controlsY + 45, displayFont(19), invadersColors.text, 'center', null);
 
-    ctx.fillStyle = '#ff0055';
+    ctx.fillStyle = invadersColors.amber;
     ctx.beginPath(); ctx.arc(370, controlsY, 32, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ff8aac'; ctx.lineWidth = 2.5; ctx.stroke();
-    drawCrispText('ATTACCA', 370, controlsY + 42, '900 14px Courier New', '#ffffff');
+    drawCrispText('ATTACCA', 370, controlsY + 45, displayFont(19), invadersColors.text, 'center', null);
     ctx.restore();
 
-    if (Math.floor(frame / 40) % 2 === 0) {
-      drawCrispText('TOCCA PER CONTINUARE', W / 2, H - 25, '900 15px Courier New', '#ffea00');
-    }
+    drawContinuePrompt('TOCCA PER CONTINUARE', 'OPPURE PREMI INVIO');
     return;
   }
 
   if (state === 'POWERUPS_INFO') {
-    ctx.fillStyle = 'rgba(6, 6, 20, 0.98)'; ctx.fillRect(0, 0, W, H);
-
-    ctx.fillStyle = '#ffea00'; ctx.font = '900 30px Courier New'; ctx.textAlign = 'center';
-    ctx.fillText('MODULI & POTENZIAMENTI', W/2, 82);
+    drawBriefingBackground();
+    drawScreenHeading('MODULI & POTENZIAMENTI', 74, 39);
 
     const items = [
       { key: 'COFFEE', tag: '[+ VITA]', title: 'MODULO CAFFÈ', desc: 'Ripristina +1 Unità Energia', col: '#ffcc00' },
@@ -1394,52 +1608,36 @@ function drawScreens() {
     ];
 
     items.forEach((item, idx) => {
-      let boxY = 112 + (idx * 84);
-
-      ctx.fillStyle = '#101228';
-      ctx.beginPath();
-      ctx.roundRect(20, boxY, 440, 74, 12);
-      ctx.fill();
-      ctx.strokeStyle = item.col;
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
+      const boxY = 112 + (idx * 84);
+      drawInterfacePanel(20, boxY, 440, 74, item.col);
 
       const dropImg = ASSETS[item.key];
       if (dropImg && dropImg.complete && dropImg.naturalWidth !== 0) {
         ctx.drawImage(dropImg, 32, boxY + 17, 40, 40);
       } else {
-        ctx.fillStyle = item.col;
-        ctx.font = 'bold 12px Courier New';
-        ctx.textAlign = 'center';
-        ctx.fillText(item.tag, 52, boxY + 41);
+        drawCrispText(item.tag, 52, boxY + 40, telemetryFont(11), invadersColors.violet, 'center', null);
       }
 
-      ctx.fillStyle = item.col; ctx.font = 'bold 18px Courier New'; ctx.textAlign = 'left';
-      ctx.fillText(item.title, 100, boxY + 30);
-
-      ctx.fillStyle = '#ffffff'; ctx.font = '14px Courier New';
-      ctx.fillText(item.desc, 100, boxY + 54);
+      drawWrappedText(item.title, 100, boxY + 20, 344, displayFont(24), invadersColors.text, 22, 'left');
+      drawWrappedText(item.desc, 100, boxY + 46, 344, copyFont(18), invadersColors.muted, 20, 'left');
     });
 
-    if (Math.floor(frame / 40) % 2 === 0) {
-      ctx.fillStyle = '#ffea00';
-      ctx.font = '900 20px Courier New'; ctx.textAlign = 'center';
-      ctx.fillText('CONTINUA ►', W/2, H - 35);
-    }
+    drawContinuePrompt('CONTINUA ►', 'TOCCA O PREMI INVIO');
+    return;
+  }
+
+  if (state === 'ERA_INTRO') {
+    drawEraLegend();
     return;
   }
 
   if (state === 'CHAR_SELECT') {
-    ctx.fillStyle = 'rgba(6, 6, 20, 0.98)'; ctx.fillRect(0, 0, W, H);
+    drawBriefingBackground();
+    drawScreenHeading('SCEGLI IL TUO CAPO 🚀', 71, 37);
 
-    ctx.fillStyle = '#ffff00'; ctx.font = '900 28px Courier New'; ctx.textAlign = 'center';
-    ctx.fillText('SCEGLI IL TUO CAPO 🚀', W/2, 75);
+    const c = CHARACTERS[charList[charSelectIndex]];
 
-    let key = charList[charSelectIndex];
-    let c = CHARACTERS[key];
-
-    ctx.beginPath(); ctx.fillStyle = '#101228'; ctx.roundRect(20, 98, 440, 435, 16); ctx.fill();
-    ctx.strokeStyle = c.primary; ctx.lineWidth = 3.5; ctx.stroke();
+    drawInterfacePanel(20, 98, 440, 435, c.primary);
 
     if (c.portrait && c.portrait.complete && c.portrait.naturalWidth !== 0) {
       ctx.save();
@@ -1447,126 +1645,136 @@ function drawScreens() {
       ctx.drawImage(c.portrait, W/2 - 95, 118, 190, 180);
       ctx.restore();
       ctx.beginPath(); ctx.roundRect(W/2 - 95, 118, 190, 180, 14);
-      ctx.strokeStyle = c.primary; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.strokeStyle = c.primary; ctx.lineWidth = 1.5; ctx.stroke();
     }
 
-    ctx.fillStyle = c.primary; ctx.font = '900 30px Courier New'; ctx.textAlign = 'center';
-    ctx.fillText(c.name, W/2, 330);
+    drawScreenHeading(c.name, 329, 39);
+    drawCrispText(c.role, W / 2, 363, copyFont(21), invadersColors.muted, 'center', null);
+    ctx.fillStyle = invadersColors.line;
+    ctx.fillRect(83, 385, W - 166, 1);
+    drawWrappedText(c.perkBonus, W / 2, 416, W - 100, copyFont(19), invadersColors.amber, 22);
+    drawWrappedText(c.perkMalus, W / 2, 463, W - 100, copyFont(19), invadersColors.violet, 22);
 
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 18px Courier New';
-    ctx.fillText(c.role, W/2, 362);
+    drawInterfacePanel(27, 278, 36, 44);
+    drawInterfacePanel(W - 63, 278, 36, 44);
+    drawCrispText('◄', 45, 300, copyFont(23), invadersColors.text, 'center', null);
+    drawCrispText('►', W - 45, 300, copyFont(23), invadersColors.text, 'center', null);
 
-    ctx.fillStyle = '#ffff00'; ctx.font = 'bold 15px Courier New';
-    ctx.fillText(c.perkBonus, W/2, 405);
-
-    ctx.fillStyle = '#ff0055'; ctx.font = 'bold 15px Courier New';
-    ctx.fillText(c.perkMalus, W/2, 440);
-
-    ctx.fillStyle = '#ffea00'; ctx.font = '900 36px Courier New';
-    ctx.fillText('◄', 45, 305);
-    ctx.fillText('►', W - 45, 305);
-
-    if (Math.floor(frame / 40) % 2 === 0) {
-      ctx.fillStyle = c.primary;
-      ctx.font = '900 20px Courier New';
-      ctx.fillText('CONTINUA ►', W/2, H - 35);
-    }
+    drawInterfacePanel(pilotPlayButton.x, pilotPlayButton.y, pilotPlayButton.width, pilotPlayButton.height, invadersColors.amber);
+    drawContinuePrompt('CONTINUA ►', 'TOCCA O PREMI INVIO', H - 68);
     return;
   }
 
   if (state === 'PAUSE') {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.85)'; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#ffea00'; ctx.font = '900 36px Courier New'; ctx.textAlign = 'center';
-    ctx.fillText('IN PAUSA', W/2, H/2 - 20);
-    ctx.fillStyle = '#ff0055'; ctx.font = 'bold 18px Courier New';
-    ctx.fillText('TOCCA IL GIOCO PER RIPRENDERE', W/2, H/2 + 25);
+    ctx.fillStyle = 'rgba(9, 11, 30, 0.83)';
+    ctx.fillRect(0, 0, W, H);
+    drawInterfacePanel(28, H / 2 - 65, W - 56, 130);
+    drawScreenHeading('IN PAUSA', H / 2 - 20, 42);
+    drawWrappedText('TOCCA O PREMI P PER RIPRENDERE', W / 2, H / 2 + 25, W - 80, copyFont(18), invadersColors.muted, 22);
     return;
   }
 
-  if (state === 'dead' || state === 'gameover') {
-    ctx.fillStyle = 'rgba(0,0,0,0.88)'; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = currentBoss.primary; ctx.font = '900 38px Courier New'; ctx.textAlign = 'center';
-    ctx.fillText('GAME OVER', W/2, H/2 - 50);
-    ctx.fillStyle = '#ffff00'; ctx.font = 'bold 22px Courier New'; ctx.fillText(`SCORE: ${score}`, W/2, H/2 + 10);
-    ctx.fillStyle = '#ff0055'; ctx.font = '16px Courier New'; ctx.fillText(`RECORD: ${hiScore}`, W/2, H/2 + 45);
+  if (state === 'victory' || state === 'dead' || state === 'gameover') {
+    ctx.fillStyle = 'rgba(9, 11, 30, 0.88)';
+    ctx.fillRect(0, 0, W, H);
+    const victory = state === 'victory';
+    const resultY = shortLandscape?.matches ? 190 : H / 2;
+    drawInterfacePanel(28, resultY - 99, W - 56, 171, victory ? invadersColors.amber : invadersColors.violet);
+    drawScreenHeading(victory ? 'STORIA COMPLETATA' : 'GAME OVER', resultY - 62, 42);
+    if (victory) drawCrispText('MODALITÀ INFINITA SBLOCCATA', W / 2, resultY - 23, copyFont(18), invadersColors.violet, 'center', null);
+    drawCrispText(`${score} PUNTI`, W / 2, resultY + 14, telemetryFont(23), invadersColors.amber, 'center', null);
+    drawCrispText(`RECORD ${hiScore}`, W / 2, resultY + 44, telemetryFont(16), invadersColors.muted, 'center', null);
   }
 }
 
-canvas.addEventListener('pointerdown', e => {
-  getAC();
-  let rect = canvas.getBoundingClientRect();
-  let x = (e.clientX - rect.left) * (W / rect.width);
-  let y = (e.clientY - rect.top) * (H / rect.height);
+function getCanvasPoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  const width = canvas.clientWidth || rect.width;
+  const height = canvas.clientHeight || rect.height;
+  const scale = Math.min(width / W, height / H);
+  if (scale <= 0) return null;
+  const x = (event.clientX - rect.left - (canvas.clientLeft || 0) - (width - W * scale) / 2) / scale;
+  const y = (event.clientY - rect.top - (canvas.clientTop || 0) - (height - H * scale) / 2) / scale;
+  if (x < 0 || x > W || y < 0 || y > H) return null;
+  return { x, y };
+}
 
-  if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO'].includes(state)) {
+canvas.addEventListener('pointerdown', event => {
+  if (optionsOpen || (event.button ?? 0) !== 0) return;
+  const point = getCanvasPoint(event);
+  if (!point) return;
+  getAC();
+  const { x, y } = point;
+
+  if (state === 'COVER' || storyNextScreen[state]) {
     advanceMenuState();
     return;
   }
 
   if (state === 'CHAR_SELECT') {
-    if (x < 80) {
-      charSelectIndex = (charSelectIndex - 1 + 3) % 3;
-      return;
+    const play = pilotPlayButton;
+    if (x >= play.x && x <= play.x + play.width && y >= play.y && y <= play.y + play.height) advanceMenuState();
+    else if (y >= 98 && y <= 533) {
+      if (x < 84) stepCharacter(-1);
+      if (x > W - 84) stepCharacter(1);
     }
-    if (x > W - 80) {
-      charSelectIndex = (charSelectIndex + 1) % 3;
-      return;
-    }
-    advanceMenuState();
     return;
   }
-
-  if (state === 'ERA_INTRO') {
-    state = 'playing';
-    return;
-  }
-
-  if (state === 'playing') {
-    state = 'PAUSE';
-    return;
-  }
-
-  if (state === 'PAUSE') {
-    state = 'playing';
-    return;
-  }
-
-  if (state === 'gameover') {
-    state = 'CHAR_SELECT';
-    return;
-  }
+  if (state === 'playing' || state === 'PAUSE') togglePause();
 });
 
-function startGame() {
-  scoreSavedForCurrentGame = false;
+function resetRun() {
+  scoreSaveTask = null;
   score = 0; lives = 3; wave = 1; currentTier = 1;
   enemies = []; activeBoss = null; playerBullets = []; enemyBullets = []; drops = [];
-  particles.length = 0; spawnQueue = buildWave(1);
+  spawnQueue = []; particles = [];
+  deathTimer = 0; waveCueTicks = 0; waveCue = [];
+  shakeTime = 0;
+  clearBossWarning();
+  resetControls();
   player.reset();
 }
 
+function startGame() {
+  resetRun();
+  hiScore = readHighScore(gameMode);
+  state = 'playing';
+  spawnQueue = buildWave(1);
+  canvas.focus?.();
+}
+
 function update() {
-  frame++;
   updateStars();
 
   if (shakeTime > 0) shakeTime--;
 
-  if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'PAUSE', 'ERA_INTRO'].includes(state)) return;
+  if (optionsOpen) return;
 
   if (state === 'dead') {
     deathTimer--; updateParticles();
     if (deathTimer <= 0) {
       state = 'gameover';
-      saveScore(score);
-      ArcadeGameShell.showEndActions({ onRetry: () => { state = 'CHAR_SELECT'; }, onExit: () => exitGame(score) });
+      void saveScore(score);
+      ArcadeGameShell.showEndActions({
+        onRetry: () => {
+          if (gameMode === 'endless') startGame();
+          else {
+            state = 'CHAR_SELECT';
+            canvas.focus?.();
+          }
+        },
+        onExit: () => exitGame(score)
+      });
     }
     return;
   }
 
-  if (state === 'gameover') return;
+  if (state !== 'playing') return;
+  if (waveCueTicks > 0) waveCueTicks--;
 
-  player.update();
   spawnWaveEnemies();
+  if (state !== 'playing') return;
+  player.update();
   if (activeBoss) activeBoss.update();
 
   for (const b of playerBullets) b.update();
@@ -1591,10 +1799,10 @@ function draw() {
     ctx.translate(sx, sy);
   }
 
-  ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = invadersColors.space; ctx.fillRect(0, 0, W, H);
   drawStars();
 
-  if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT'].includes(state)) {
+  if (state === 'COVER' || state === 'MODE_SELECT' || state === 'CHAR_SELECT' || storyNextScreen[state]) {
     drawScreens();
     ctx.restore();
     return;
@@ -1611,8 +1819,7 @@ function draw() {
   drawParticles();
   drawHUD();
 
-  if (state === 'ERA_INTRO') drawEraLegend();
-  if (state === 'PAUSE' || state === 'dead' || state === 'gameover') drawScreens();
+  if (state !== 'playing') drawScreens();
   ctx.restore();
 }
 
@@ -1640,3 +1847,5 @@ function loop(timestamp) {
 }
 
 requestAnimationFrame(loop);
+
+void refreshProfileStats();

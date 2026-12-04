@@ -2,21 +2,18 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#060212">
-<title>Cyber Run - Grid Bomber - Agency Arcade</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1821">
+<title>File Bomber - Agency Arcade</title>
 
-<!-- SDK Supabase per salvataggio Cloud -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="../../shared/js/supabase-client.js"></script>
+<script src="../../shared/js/arcade-api.js"></script>
 <script src="../../shared/js/audio-manager.js"></script>
 <script src="../../shared/js/score-manager.js"></script>
 <script src="../../shared/js/arcade-game-shell.js"></script>
 
 <link rel="stylesheet" href="../../shared/css/arcade-game.css">
 
-<link rel="stylesheet" href="game.css">
-<script defer src="../../shared/js/rotation-lock.js"></script>
+<link rel="stylesheet" href="game.css?v=3">
 </head>
 <body>
 
@@ -25,27 +22,67 @@
     <button class="opt-btn options-btn" id="btnOpenSettings">OPZIONI</button>
     <span class="header-title"><span>FILE</span><span>BOMBER</span></span>
     <div class="header-btns-right">
-      <button class="opt-btn restart-btn" id="btnMenuTop">RESTART</button>
+      <button class="opt-btn restart-btn" id="btnMenuTop">MENU</button>
       <button class="opt-btn exit-x-btn" id="btnExitTop" aria-label="Esci">×</button>
     </div>
   </div>
 
   <div id="canvas-container">
-    <canvas id="game"></canvas>
-    <input id="vsRoomInput" class="vs-room-input" type="text" maxlength="4"
-      autocomplete="off" autocapitalize="characters" spellcheck="false"
-      placeholder="CODICE">
+    <canvas id="game" aria-label="File Bomber. Usa le frecce o il joystick per muoverti. Premi Spazio o il pulsante Bomba per piazzarla."></canvas>
+    <div id="file-fighter-picker" class="file-picker" hidden>
+      <section class="file-picker-sheet" aria-labelledby="file-picker-title">
+        <h1 id="file-picker-title">Scegli il tuo grafico</h1>
+        <div class="file-picker-identity">
+          <div class="file-picker-portrait">
+            <img id="file-picker-image" alt="" width="120" height="110" draggable="false">
+          </div>
+          <button type="button" class="file-picker-arrow file-picker-prev" id="file-picker-prev" aria-label="Grafico precedente"></button>
+          <button type="button" class="file-picker-arrow file-picker-next" id="file-picker-next" aria-label="Grafico successivo"></button>
+        </div>
+        <div class="file-picker-profile">
+          <div class="file-picker-name" aria-live="polite">
+            <h2 id="file-picker-name"></h2>
+            <p id="file-picker-role"></p>
+          </div>
+          <dl class="file-picker-perks">
+            <div class="file-picker-bonus">
+              <dt id="file-picker-bonus"></dt>
+              <dd id="file-picker-bonus-detail"></dd>
+            </div>
+            <div class="file-picker-malus">
+              <dt id="file-picker-malus"></dt>
+              <dd id="file-picker-malus-detail"></dd>
+            </div>
+          </dl>
+        </div>
+        <button type="button" class="file-picker-play" id="file-picker-play">Gioca <span aria-hidden="true">▸</span></button>
+      </section>
+    </div>
   </div>
+  <div id="vsStatus" class="vs-live-status" role="status" aria-atomic="true"></div>
+  <form id="vsJoinForm" class="vs-room-form" hidden>
+    <label for="vsRoomInput">CODICE STANZA</label>
+    <input id="vsRoomInput" class="vs-room-input" type="text" maxlength="4"
+      autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-describedby="vsStatus"
+      placeholder="4 CARATTERI">
+    <p id="vsJoinFeedback" aria-hidden="true"></p>
+    <div class="vs-room-actions">
+      <button id="btnVSJoin" type="submit">ENTRA</button>
+      <button id="btnVSBack" type="button">INDIETRO</button>
+    </div>
+  </form>
 
   <div class="control-deck">
     <div class="joystick-zone" id="joyZone">
       <div class="joystick-knob" id="joyKnob"></div>
     </div>
 
-    <div class="fire-btn" id="btnBomb">
+    <button class="opt-btn story-pause-btn" id="btnPauseStory" type="button" hidden>PAUSA</button>
+
+    <button class="fire-btn" id="btnBomb" type="button" aria-label="Bomba o conferma">
       <img src="assets/bomba.png" alt="Bomba" style="width:36px; height:36px; object-fit:contain;" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline';">
       <span style="display:none;">💣</span>
-    </div>
+    </button>
   </div>
 
   <!-- MODALE OPZIONI PRINCIPALE -->
@@ -70,11 +107,12 @@
 
       <div class="option-item">
         <span class="option-label">GUIDA & SCHEDE INFO</span>
-        <button class="toggle-btn" id="btnOpenRules" style="margin-bottom: 4px; background:#2a144a; border-color:#00f0ff; color:#00f0ff;">📖 REGOLE DI GIOCO</button>
-        <button class="toggle-btn" id="btnOpenPerks" style="background:#2a144a; border-color:#ffea00; color:#ffea00;">⚡ BONUS & MALUS GRAFICI</button>
+        <button class="toggle-btn" id="btnOpenRules">📖 REGOLE DI GIOCO</button>
+        <button class="toggle-btn" id="btnOpenPerks">⚡ BONUS & MALUS GRAFICI</button>
       </div>
 
-      <button class="close-modal-btn" id="btnCloseSettings">SALVA E CHIUDI ►</button>
+      <button class="toggle-btn" id="btnSaveStory" type="button" aria-live="polite" hidden>SALVA PARTITA</button>
+      <button class="close-modal-btn" id="btnCloseSettings">CHIUDI ►</button>
     </div>
   </div>
 
@@ -86,13 +124,15 @@
       <div class="info-card" style="border-color:#ffea00;">
         <h4 style="color:#ffea00;">1. PULISCI FILE CORROTTI</h4>
         <p style="display:block;">• Distruggi i blocchi file: <span style="color:#88c0ff;">.JPG</span> (1 HP), <span style="color:#00ffaa;">.PNG</span> (1 HP), <span style="color:#3388ff;">.PSD</span> (2 HP), <span style="color:#ffaa00;">.AI</span> (2 HP), <span style="color:#ff5577;">.PDF</span> (3 HP).</p>
+        <p style="display:block;">Muoviti con il joystick o le frecce. Tocca Bomba o premi Spazio. Allontanati prima che esploda.</p>
       </div>
 
       <div class="info-card" style="border-color:#00ffcc;">
         <h4 style="color:#00ffcc;">2. NEMICI BASE E CORAZZATI</h4>
         <p style="display:block;">• <span style="color:#ff007f; font-weight:bold;">Nemici Base</span>: 1 Colpo per eliminarli.</p>
-        <p style="display:block;">• <span style="color:#ffaa00; font-weight:bold;">Nemici Corazzati</span>: 2 Colpi, colore speciale e barra vita.</p>
-        <p style="display:block;">• <span style="color:#ff0055; font-weight:bold;">Mega Boss 2x2</span> ogni 10 livelli (10+ HP e pattern dinamici).</p>
+        <p style="display:block;">• <span style="color:#ffaa00; font-weight:bold;">Nemici Corazzati</span>: 2 Colpi, colore speciale, scudo e barra vita.</p>
+        <p style="display:block;">• <span style="color:#ff0055; font-weight:bold;">Mega Boss 2x2</span> ogni 10 livelli (da 8 HP e con schemi di movimento diversi).</p>
+        <p style="display:block;">Elimina tutti i nemici per passare al prossimo livello.</p>
       </div>
 
       <div class="info-card" style="border-color:#ff0055;">
@@ -132,6 +172,6 @@
   </div>
 </div>
 
-<script src="game.js"></script>
+<script src="game.js?v=3"></script>
 </body>
 </html>

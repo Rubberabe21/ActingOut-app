@@ -4,21 +4,20 @@
 
   // Usa il mixer condiviso: BGM 0,35 e SFX 0,85, come negli altri giochi.
   const AudioManager = window.AudioManager;
+  let scoreSaveQueue = Promise.resolve();
+  ArcadeApi.getSession().catch(error => console.warn('[PixelPunch] Sessione non disponibile:', error));
 
   async function savePixelPunchScore(score) {
     if (!window.ArcadeScoreManager || score <= 0) return;
     try {
-      const currentUser = JSON.parse(localStorage.getItem('arcade_current_user'));
-      if (!currentUser) return;
-      await ArcadeScoreManager.saveGameScore({
-        client: typeof supabaseClient === 'undefined' ? null : supabaseClient,
-        currentUser,
-        gameKey: 'pixelPunch',
-        score
-      });
+      await ArcadeScoreManager.saveGameScore({ gameKey: 'pixelPunch', score });
     } catch (error) {
       console.warn('[PixelPunch] Salvataggio punteggio non riuscito:', error);
     }
+  }
+
+  function exitPixelPunch() {
+    return scoreSaveQueue.then(() => { window.location.href = '../../hub/index.html'; });
   }
 
   function playSfx(path) {
@@ -57,152 +56,78 @@
     oscillator.stop(now + profile.duration);
   }
 
-  // --- STILE CSS PER TASTI E JOYSTICK ---
-  const style = document.createElement('style');
-  style.innerHTML = `
-    .top-header {
-      display: grid !important;
-      grid-template-columns: 112px minmax(0, 1fr) 112px !important;
-      align-items: center;
-      gap: 4px !important;
-    }
-    .top-header .header-title {
-      display: flex;
-      justify-content: center;
-      align-items: baseline;
-      gap: 4px;
-      min-width: 0;
-      text-align: center;
-      font-size: 15px;
-    }
-    .top-header .header-title span:first-child { color: #ffea00; transform: skew(-8deg); text-shadow: 2px 2px 0 #ff0055; }
-    .top-header .header-title span:last-child { color: #ff3e91; transform: skew(8deg); text-shadow: 2px 2px 0 #7b176f, 0 0 8px #ff3e91; }
-    .top-header .header-btns-right { justify-content: flex-end; gap: 4px; }
-    .top-header .options-btn { width: 76px; }
-    .top-header .restart-btn { width: 72px; }
-    .top-header .options-btn,
-    .top-header .restart-btn,
-    .top-header .exit-x-btn {
-      height: 34px;
-      padding-top: 0;
-      padding-bottom: 0;
-      display: inline-grid;
-      place-items: center;
-      font-size: 11px;
-      font-weight: 900;
-    }
-    .top-header .exit-x-btn { width: 34px; min-width: 34px; font-size: 16px; line-height: 34px; }
-    @media (max-width: 390px) {
-      .top-header { grid-template-columns: 82px minmax(0, 1fr) 108px !important; }
-      .top-header .options-btn { width: 72px; }
-      .top-header .restart-btn { width: 68px; }
-    }
-    .virtual-btn, #btn-a, #btn-b, #btn-p, .action-btn, [data-action="attack"], [data-action="special"], [data-action="pause"] {
-      width: 72px !important;
-      height: 72px !important;
-      font-size: 22px !important;
-      line-height: 72px !important;
-      border-radius: 50% !important;
-    }
-    #btn-p, .pause-btn, [data-action="pause"] {
-      width: 64px !important;
-      height: 64px !important;
-      font-size: 18px !important;
-    }
-    #joystick, .joystick-container, .touch-joystick {
-      left: 25px !important;
-      bottom: 25px !important;
-      transform: none !important;
-    }
-    .action-buttons {
-      grid-template-columns: repeat(2, minmax(76px, 88px)) !important;
-      grid-template-rows: repeat(2, minmax(76px, 88px)) !important;
-      gap: 4px 8px !important;
-      transform: rotate(7deg) !important;
-      transform-origin: center !important;
-    }
-    .control-deck {
-      position: relative !important;
-    }
-    .deck-pause-btn {
-      position: absolute;
-      top: 10px;
-      left: 50%;
-      z-index: 6;
-      width: 88px;
-      height: 38px;
-      transform: translateX(-50%);
-      border: 2px solid #00f0ff;
-      border-radius: 9px;
-      background: linear-gradient(145deg, #7a2bb1, #3a105f);
-      color: #ffffff;
-      box-shadow: 0 4px 0 #230638, 0 0 13px #00f0ff77;
-      font: 900 12px "Courier New", monospace;
-      touch-action: none;
-    }
-    .deck-pause-btn:active {
-      transform: translateX(-50%) translateY(3px);
-      box-shadow: 0 1px 0 #230638, 0 0 16px #00f0ffaa;
-    }
-    @media (max-width: 600px) {
-      .deck-pause-btn {
-        left: 38%;
-      }
-    }
-    .action-buttons .action-btn {
-      grid-column: auto !important;
-      margin: 0 !important;
-      line-height: normal !important;
-    }
-    .action-buttons .btn-label {
-      display: grid;
-      place-items: center;
-      width: 100%;
-      height: 100%;
-      transform: rotate(-7deg);
-      font: 900 30px "Courier New", monospace;
-      line-height: 1;
-      text-shadow: 0 2px 0 #0008, 0 0 6px currentColor;
-    }
-    #btnGuard, #btnAttack, #btnSpecial, #btnRun {
-      width: 82px !important;
-      height: 82px !important;
-      border-width: 4px !important;
-      border-radius: 50% !important;
-    }
-    #btnAttack {
-      background: radial-gradient(circle at 32% 28%, #ff86bd, #e31368 55%, #79002f) !important;
-      box-shadow: 0 6px 0 #570022, 0 0 20px #ff3e91aa !important;
-    }
-    #btnSpecial {
-      clip-path: none;
-      background: linear-gradient(145deg, #c698ff, #7b32d5 58%, #381069) !important;
-      box-shadow: 0 5px 0 #260746, 0 0 15px #a260ffbb !important;
-    }
-    #btnSpecial .btn-label { font-size: 30px; }
-    #btnRun {
-      background: linear-gradient(145deg, #fff27a, #ff9d19 58%, #b93b00) !important;
-      color: #291000 !important;
-      box-shadow: 0 5px 0 #6d2500, 0 0 15px #ffb00099 !important;
-    }
-    #btnRun .btn-label {
-      font-size: 30px;
-      text-shadow: 0 1px 0 #fff7;
-    }
-    #btnRun.active {
-      transform: translateY(3px) scale(.95);
-      box-shadow: 0 2px 0 #6d2500, 0 0 22px #ffea00 !important;
-    }
-  `;
-  document.head.appendChild(style);
-
   if (!window.Phaser) {
-    document.getElementById('boot-error').style.display = 'block';
+    const error = document.getElementById('boot-error');
+    if (error) error.hidden = false;
     return;
   }
 
   const W = 512;
   const H = 512;
+  const PUNCH_STYLE = {
+    ink: 0x111e19,
+    inkHex: '#111e19',
+    panel: 0x172b23,
+    frame: 0x587767,
+    shadow: 0x09130e,
+    accent: 0x8ce99d,
+    accentHex: '#8ce99d',
+    accentPanel: 0x2d4439,
+    pink: 0xff6bad,
+    paper: 0xfff1dc,
+    cream: '#fff1dc',
+    mint: '#7ce0cd',
+    gold: '#ffd285',
+    display: '"Pixel Punch Display", "Arial Narrow", sans-serif',
+    text: '"Pixel Punch Text", sans-serif'
+  };
+
+  function punchText(scene, x, y, value, size, style = {}) {
+    return scene.add.text(x, y, value, {
+      fontFamily: PUNCH_STYLE.text, fontSize: `${size}px`, fontStyle: '700', color: PUNCH_STYLE.cream,
+      ...style
+    });
+  }
+
+  function punchTitle(scene, x, y, value, size, style = {}) {
+    return punchText(scene, x, y, value, size, {
+      fontFamily: PUNCH_STYLE.display, fontStyle: '800', ...style
+    });
+  }
+
+  function punchBackdrop(scene) {
+    const art = scene.add.graphics();
+    art.fillStyle(PUNCH_STYLE.ink).fillRect(0, 0, W, H);
+    art.fillStyle(0x233d30).fillTriangle(244, 0, W, 0, W, 171);
+    art.fillStyle(0x292034).fillTriangle(0, 359, 0, H, 248, H);
+    art.fillStyle(PUNCH_STYLE.accent, .20);
+    for (let x = 340; x < W; x += 13) {
+      for (let y = 9; y < (x - 239) / 1.65; y += 13) art.fillCircle(x, y, 2);
+    }
+    return art;
+  }
+
+  function punchPanel(scene, x, y, width, height, fill = PUNCH_STYLE.panel, line = PUNCH_STYLE.frame) {
+    const shadow = scene.add.rectangle(4, 4, width, height, PUNCH_STYLE.shadow);
+    const face = scene.add.rectangle(0, 0, width, height, fill).setStrokeStyle(2, line);
+    return scene.add.container(x, y, [shadow, face]);
+  }
+
+  function punchRibbon(scene, x, y, label, width, size = 34, compact = false) {
+    const ribbon = punchPanel(scene, x, y, width, compact ? 38 : 54, PUNCH_STYLE.accent, PUNCH_STYLE.paper);
+    const title = punchTitle(scene, 0, 0, label, size, { color: PUNCH_STYLE.inkHex }).setOrigin(.5);
+    return ribbon.add(title).setAngle(-2);
+  }
+
+  function punchButton(scene, x, y, width, height, label, onSelect, secondary = false, size = 25) {
+    const fill = secondary ? PUNCH_STYLE.panel : PUNCH_STYLE.accent;
+    const button = punchPanel(scene, x, y, width, height, fill, PUNCH_STYLE.paper);
+    const face = button.getAt(1);
+    face.setInteractive({ useHandCursor: true }).on('pointerdown', onSelect);
+    const text = punchTitle(scene, 0, 0, label, size, { color: secondary ? PUNCH_STYLE.cream : PUNCH_STYLE.inkHex }).setOrigin(.5);
+    return button.add(text);
+  }
+
   const NATIVE_BACKGROUND_WIDTH = 1920;
   const NATIVE_FLOOR_WIDTH = 6800;
   const NATIVE_BACKGROUND_HEIGHT = 1000;
@@ -254,7 +179,7 @@
       key: 'rache', file: 'rache.png', label: 'RACHELE', select: 'rache_select.png', color: 0xffd43b,
       role: 'WORK MACHINE',
       bio: 'Maestra del recupero. Resiste alla pressione grazie a cure potenziate e speciali frequenti.',
-      bonus: '🍕 +50% Recupero salute\n⚡ +20% Danno Attacco Base',
+      bonus: '🍕 +50% Recupero salute\n⚡ +20% Danno Base · +15% Velocità\n⏱️ −30% Ricarica Speciale',
       malus: '🛡️ Danni subiti normali',
       speedMult: 1.15, dmgMult: 1.20, dmgTakenMult: 1.0, cdMult: 0.70, healMult: 1.50
     }
@@ -352,17 +277,25 @@
   ];
 
   const POWERUPS = [
-    { key: 'coffee', file: 'caffedoppio.png', name: 'CAFFÈ DOPPIO', unlock: 1, duration: 15000, price: 700, desc: '+40% velocità e recupero pugni istantaneo' },
-    { key: 'vip', file: 'Passvip.png', name: 'PASS VIP', unlock: 1, duration: 10000, price: 900, desc: 'Immunità totale ai danni' },
-    { key: 'supercharge', file: 'supercarica.png', name: 'SUPER CARICA', unlock: 1, duration: 10000, price: 850, desc: 'Speciale pronta e senza cooldown' },
-    { key: 'doubleDamage', file: 'dannix2.png', name: 'DANNI ×2', unlock: 1, duration: 10000, price: 900, desc: 'Raddoppia tutti i danni' },
-    { key: 'vampire', file: 'vampiro.png', name: 'VAMPIRO', unlock: 2, duration: 15000, price: 800, desc: '+10 HP per ogni nemico sconfitto' },
-    { key: 'wave', file: 'onda.png', name: 'ONDA COMBO', unlock: 3, duration: 15000, price: 850, desc: 'Il terzo pugno libera un’onda' },
-    { key: 'poison', file: 'veleno.png', name: 'VELENO', unlock: 4, duration: 15000, price: 950, desc: 'I nemici colpiti perdono il 3% HP al secondo' }
+    { key: 'coffee', file: 'caffedoppio.png', name: 'CAFFÈ DOPPIO', unlock: 1, duration: 15000, price: 700, shopDescription: '+20% velocità. Recuperi prima dopo ogni pugno.' },
+    { key: 'vip', file: 'Passvip.png', name: 'PASS VIP', unlock: 1, duration: 10000, price: 900, shopDescription: 'Subisci il 35% di danni in meno.' },
+    { key: 'supercharge', file: 'supercarica.png', name: 'SUPER CARICA', unlock: 1, duration: 10000, price: 850, shopDescription: 'Speciale subito pronta. Ricarica più breve del 35%.' },
+    { key: 'doubleDamage', file: 'dannix2.png', name: 'DANNI ×2', shopName: 'DANNI +35%', unlock: 1, duration: 10000, price: 900, shopDescription: 'Infliggi il 35% di danni in più.' },
+    { key: 'vampire', file: 'vampiro.png', name: 'VAMPIRO', unlock: 2, duration: 15000, price: 800, shopDescription: 'Recuperi 5 HP per ogni nemico sconfitto.' },
+    { key: 'wave', file: 'onda.png', name: 'ONDA COMBO', unlock: 3, duration: 15000, price: 850, shopDescription: 'Il terzo pugno libera un’onda e ha il 25% di portata in più.' },
+    { key: 'poison', file: 'veleno.png', name: 'VELENO', unlock: 4, duration: 15000, price: 950, shopDescription: 'I nemici colpiti perdono l’1% degli HP massimi al secondo (min. 1 HP).' }
   ];
 
   function availablePowerups(stage, excludedKey = null) {
     return POWERUPS.filter(power => power.unlock <= stage && power.key !== excludedKey);
+  }
+
+  function getShopPrice(power, stage) {
+    return power.price + (stage - 1) * 100;
+  }
+
+  function optionsVisible() {
+    return ['settingsModal', 'rulesModal', 'perksModal'].some(id => document.getElementById(id)?.style.display === 'flex');
   }
 
   const FRAME_MAP = {
@@ -490,7 +423,7 @@
       ensureImage(this, 'cover', W, H, 0x341052);
       ensureImage(this, 'select_text', 300, 66, 0x7d1dff);
       PLAYERS.forEach(p => ensureImage(this, `${p.key}_select`, 104, 190, p.color));
-      this.cameras.main.setBackgroundColor('#080412');
+      this.cameras.main.setBackgroundColor(PUNCH_STYLE.inkHex);
       this.page = 'cover'; 
       this.pageObjects = this.add.container();
       
@@ -513,115 +446,87 @@
     }
 
     clearPage() {
-      if (this.coverBlinkEvent) {
-        this.coverBlinkEvent.remove(false);
-        this.coverBlinkEvent = null;
-      }
       this.pageObjects.removeAll(true);
     }
     
-    addTitle(title, color = '#ffea00') { 
-      this.pageObjects.add(this.add.text(W / 2, 28, title, { 
-        fontFamily: 'monospace', fontSize: '30px', color, fontStyle: 'bold', stroke: '#000000', strokeThickness: 5
-      }).setOrigin(0.5)); 
+    addTitle(title) {
+      this.pageObjects.add(punchRibbon(this, W / 2, 38, title, W - 90));
     }
 
-    addContinue(label = 'PREMI A PER CONTINUARE ►') {
-      const text = this.add.text(W / 2, H - 22, label, { 
-        fontFamily: 'monospace', fontSize: '18px', color: '#00ffcc', fontStyle: 'bold', stroke: '#000000', strokeThickness: 4
-      }).setOrigin(0.5);
-      this.tweens.add({ targets: text, alpha: 0.35, duration: 520, yoyo: true, repeat: -1 }); 
-      this.pageObjects.add(text);
+    addContinue(label) {
+      this.pageObjects.add(punchButton(this, W / 2, H - 37, W - 48, 64, label, () => this.advance()));
     }
 
     showCover() {
-      this.page = 'cover'; 
+      this.page = 'cover';
       this.clearPage();
       const cover = this.add.image(W / 2, H / 2, 'cover');
       cover.setScale(Math.max(W / cover.width, H / cover.height));
-      this.pageObjects.add(cover);
-      const startGlow = this.add.rectangle(W / 2, H - 70, 286, 58, 0xff3e91, 0.16)
-        .setStrokeStyle(5, 0xff3e91, 0.35);
-      const startFrame = this.add.rectangle(W / 2, H - 70, 270, 50, 0x10051f, 0.96)
-        .setStrokeStyle(3, 0x00f0ff, 1);
-      const startText = this.add.text(W / 2, H - 70, '▶  PRESS A  ◀', {
-        fontFamily: 'monospace', fontSize: '24px', color: '#ffea00', fontStyle: 'bold',
-        stroke: '#7b176f', strokeThickness: 5
-      }).setOrigin(0.5);
-      this.tweens.add({ targets: startGlow, alpha: 0.52, scaleX: 1.045, scaleY: 1.12, duration: 520, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-      let blinkStep = 0;
-      this.coverBlinkEvent = this.time.addEvent({
-        delay: 210,
-        loop: true,
-        callback: () => {
-          if (!startText.active) return;
-          startText.setAlpha([1, 1, 0.18, 1][blinkStep % 4]);
-          blinkStep++;
-        }
-      });
-      this.pageObjects.add([startGlow, startFrame, startText]);
+      this.pageObjects.add([
+        cover,
+        punchButton(this, W / 2, H - 70, 258, 58, 'INIZIA ►', () => this.advance(), false, 32)
+      ]);
     }
 
     showStory(index = 0) {
-      this.page = 'story'; 
+      this.page = 'story';
       this.storyPageIndex = index;
-      this.clearPage(); 
+      this.clearPage();
       playSfx('../../assets/audio/sfx_select.mp3');
-      
+
       const s = STORY_PAGES[this.storyPageIndex];
+      this.pageObjects.add(punchBackdrop(this));
       this.addTitle(s.title);
-
-      const panel = this.add.rectangle(W / 2, 250, W - 30, 386, 0x140a28, 0.98).setStrokeStyle(4, 0xff3e91);
-      const subtitle = this.add.text(W / 2, 100, s.subtitle, { fontFamily: 'monospace', fontSize: '20px', color: '#00f0ff', fontStyle: 'bold', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5);
-      const copy = this.add.text(W / 2, 240, s.text, { fontFamily: 'sans-serif', fontSize: '18px', color: '#ffffff', align: 'center', lineSpacing: 9, wordWrap: { width: W - 68 } }).setOrigin(0.5);
-      
-      const pageIndicator = this.add.text(W / 2, 420, `PAGINA ${this.storyPageIndex + 1} DI ${STORY_PAGES.length}`, { fontFamily: 'monospace', fontSize: '16px', color: '#ffea00', fontStyle: 'bold' }).setOrigin(0.5);
-
-      this.pageObjects.add([panel, subtitle, copy, pageIndicator]); 
-      this.addContinue(this.storyPageIndex < STORY_PAGES.length - 1 ? 'PREMI A PER PAGINA SUCCESSIVA ►' : 'PREMI A PER REGOLE DI GIOCO ►');
+      const panel = punchPanel(this, W / 2, 253, W - 48, 345);
+      const subtitle = punchTitle(this, 44, 104, s.subtitle, 28, { color: PUNCH_STYLE.accentHex });
+      const copy = punchText(this, 44, 156, s.text, 22, { lineSpacing: 4, wordWrap: { width: W - 88 } });
+      const pageIndicator = punchTitle(this, W - 44, 392, `PAGINA ${this.storyPageIndex + 1} DI ${STORY_PAGES.length}`, 19, { color: PUNCH_STYLE.gold }).setOrigin(1, .5);
+      this.pageObjects.add([panel, subtitle, copy, pageIndicator]);
+      this.addContinue(this.storyPageIndex < STORY_PAGES.length - 1 ? 'PAGINA SUCCESSIVA ►' : 'REGOLE DI GIOCO ►');
     }
 
     showRules() {
       this.page = 'rules'; 
       this.clearPage(); 
       playSfx('../../assets/audio/sfx_select.mp3');
-      this.addTitle('REGOLE DI GIOCO', '#00f0ff');
+      this.pageObjects.add(punchBackdrop(this));
+      this.addTitle('REGOLE DI GIOCO');
       
       const cardsData = [
         {
-          color: 0x00f0ff,
-          colorHex: '#00f0ff',
+          color: PUNCH_STYLE.accent,
+          colorHex: PUNCH_STYLE.accentHex,
           title: 'JOYSTICK / MOVIMENTO',
           action: 'MUOVI LA PRODUCER IN TUTTE LE DIREZIONI',
           type: 'joy'
         },
         {
-          color: 0xff9d19,
-          colorHex: '#ff9d19',
+          color: 0xffd285,
+          colorHex: PUNCH_STYLE.gold,
           title: 'CORSA',
           action: 'TIENI PREMUTO RUN PER MUOVERTI PIÙ VELOCE',
           type: 'btn',
           label: 'R'
         },
         {
-          color: 0xff3e91,
-          colorHex: '#ff3e91',
+          color: PUNCH_STYLE.pink,
+          colorHex: '#ff9aca',
           title: 'ATTACCO A',
           action: 'PUGNI BASE E COMBO DEVASTANTI',
           type: 'btn',
           label: 'A'
         },
         {
-          color: 0xa260ff,
-          colorHex: '#a260ff',
+          color: 0xc19bee,
+          colorHex: '#d9b8ff',
           title: 'SPECIALE B',
           action: 'ATTACCO SPECIALE AD AREA AD ALTO DANNO',
           type: 'btn',
           label: 'B'
         },
         {
-          color: 0x00ffcc,
-          colorHex: '#00ffcc',
+          color: 0x7ce0cd,
+          colorHex: PUNCH_STYLE.mint,
           title: 'PARATA P',
           action: 'ATTIVA LA DIFESA PER BLOCCARE I COLPI',
           type: 'btn',
@@ -630,37 +535,30 @@
       ];
 
       cardsData.forEach((item, i) => {
-        const y = 82 + i * 67;
-        const box = this.add.rectangle(W / 2, y, W - 28, 58, 0x111027, 0.98)
-          .setStrokeStyle(2.5, item.color, 1);
-        const bar = this.add.rectangle(17, y, 6, 58, item.color, 1);
+        const y = 107 + i * 69;
+        const box = punchPanel(this, W / 2, y, W - 44, 60);
+        const bar = this.add.rectangle(25, y, 6, 60, item.color);
 
         this.pageObjects.add([box, bar]);
 
         const iconX = 64;
         if (item.type === 'joy') {
-          const outer = this.add.circle(iconX, y, 22, 0x0a0318, 1).setStrokeStyle(3, 0x00f0ff, 1);
-          const inner = this.add.circle(iconX - 4, y - 4, 10, 0xff007f, 1).setStrokeStyle(1.5, 0xffffff, 1);
+          const outer = this.add.circle(iconX, y, 22, PUNCH_STYLE.ink).setStrokeStyle(2, item.color);
+          const inner = this.add.circle(iconX - 4, y - 4, 10, PUNCH_STYLE.accent).setStrokeStyle(2, PUNCH_STYLE.paper);
           this.pageObjects.add([outer, inner]);
         } else {
-          const btn = this.add.circle(iconX, y, 22, item.color, 1).setStrokeStyle(2, 0xffffff, 1);
-          const txt = this.add.text(iconX, y, item.label, {
-            fontFamily: 'monospace', fontSize: item.label === 'RUN' ? '12px' : '18px', color: item.label === 'RUN' ? '#291000' : '#ffffff', fontStyle: 'bold'
-          }).setOrigin(0.5);
+          const btn = this.add.rectangle(iconX, y, 42, 42, item.color).setStrokeStyle(2, PUNCH_STYLE.paper);
+          const txt = punchTitle(this, iconX, y, item.label, 25, { color: PUNCH_STYLE.inkHex }).setOrigin(.5);
           this.pageObjects.add([btn, txt]);
         }
 
-        const title = this.add.text(106, y - 11, item.title, {
-          fontFamily: 'monospace', fontSize: '15px', color: item.colorHex, fontStyle: 'bold', stroke: '#000000', strokeThickness: 3
-        }).setOrigin(0, 0.5);
-        const copy = this.add.text(106, y + 11, item.action, {
-          fontFamily: 'sans-serif', fontSize: '12px', color: '#ffffff', fontStyle: 'bold'
-        }).setOrigin(0, 0.5);
+        const title = punchTitle(this, 103, y - 24, item.title, 21, { color: item.colorHex });
+        const copy = punchText(this, 103, y + 1, item.action, 16, { wordWrap: { width: W - 135 } });
 
         this.pageObjects.add([title, copy]);
       });
 
-      this.addContinue('PREMI A PER SCEGLIERE FIGHTER ►');
+      this.addContinue('SCEGLI LA TUA PRODUCER ►');
     }
 
     showSelection(charIndex = 0) {
@@ -670,49 +568,42 @@
       playSfx('../../assets/audio/sfx_select.mp3');
 
       const p = PLAYERS[this.charSelectIndex];
-
-      const backdrop = this.add.rectangle(W / 2, H / 2, W, H, 0x080412);
-      const header = this.add.text(24, 20, 'SCEGLI LA TUA PRODUCER', { fontFamily: 'monospace', fontSize: '22px', color: '#ffffff', fontStyle: 'bold', stroke: '#000', strokeThickness: 4 });
-      const counter = this.add.text(W - 24, 24, `${this.charSelectIndex + 1} / ${PLAYERS.length}`, { fontFamily: 'monospace', fontSize: '14px', color: '#00ffcc', fontStyle: 'bold' }).setOrigin(1, 0);
-      const portrait = fitImage(this.add.image(132, 208, `${p.key}_select`), 218, 300).setOrigin(0.5);
-      const infoPanel = this.add.rectangle(371, 214, 232, 306, 0x0f0b21, 0.98).setStrokeStyle(2, p.color, 0.7);
-      const nameText = this.add.text(270, 76, p.label, { fontFamily: 'monospace', fontSize: '29px', color: '#ffffff', fontStyle: 'bold', stroke: '#000', strokeThickness: 5 });
-      const roleText = this.add.text(270, 112, p.role, { fontFamily: 'monospace', fontSize: '13px', color: '#ffea00', fontStyle: 'bold', wordWrap: { width: 205 } });
-      const divider = this.add.rectangle(371, 151, 194, 2, p.color, 0.65);
-      const bonusTitle = this.add.text(270, 170, '▲ BONUS', { fontFamily: 'monospace', fontSize: '15px', color: '#00ff88', fontStyle: 'bold' });
-      const bonusDetail = this.add.text(270, 200, p.bonus, { fontFamily: 'sans-serif', fontSize: '14px', color: '#ffffff', fontStyle: 'bold', lineSpacing: 7, wordWrap: { width: 202 } });
-      const malusTitle = this.add.text(270, 296, '▼ MALUS', { fontFamily: 'monospace', fontSize: '15px', color: '#ff5577', fontStyle: 'bold' });
-      const malusDetail = this.add.text(270, 326, p.malus, { fontFamily: 'sans-serif', fontSize: '14px', color: '#ffffff', fontStyle: 'bold', lineSpacing: 5, wordWrap: { width: 202 } });
-
-      const prevBtn = this.add.text(28, 202, '‹', { fontFamily: 'monospace', fontSize: '58px', color: '#00f0ff', fontStyle: 'bold', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5).setInteractive({ useHandCursor: true });
-      prevBtn.on('pointerdown', () => this.showSelection(this.charSelectIndex - 1));
-      const nextBtn = this.add.text(236, 202, '›', { fontFamily: 'monospace', fontSize: '58px', color: '#00f0ff', fontStyle: 'bold', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5).setInteractive({ useHandCursor: true });
-      nextBtn.on('pointerdown', () => this.showSelection(this.charSelectIndex + 1));
-      const dotsText = PLAYERS.map((_, i) => i === this.charSelectIndex ? '●' : '○').join('    ');
-      const dots = this.add.text(132, 363, dotsText, { fontFamily: 'monospace', fontSize: '17px', color: '#00ffcc' }).setOrigin(0.5);
-      const selectBtn = this.add.rectangle(W / 2, 466, W - 48, 58, p.color, 0.92).setStrokeStyle(3, 0xffffff).setInteractive({ useHandCursor: true });
-      const selectBtnText = this.add.text(W / 2, 466, `GIOCA CON ${p.label}  ►`, { fontFamily: 'monospace', fontSize: '18px', color: '#ffffff', fontStyle: 'bold', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5);
-      
-      selectBtn.on('pointerdown', () => {
-        playSfx('../../assets/audio/sfx_select.mp3');
-        this.scene.start('ScenarioIntroScene', { character: p.key, stage: 1, score: 0 });
-      });
+      const backdrop = punchBackdrop(this);
+      const header = punchRibbon(this, 196, 39, 'SCEGLI LA TUA PRODUCER', 342, 31);
+      const counter = punchTitle(this, W - 24, 39, `${this.charSelectIndex + 1} / ${PLAYERS.length}`, 23, { color: PUNCH_STYLE.gold }).setOrigin(1, .5);
+      const portraitPanel = punchPanel(this, 132, 220, 216, 298, 0x361b46, p.color);
+      const portrait = fitImage(this.add.image(132, 208, `${p.key}_select`), 218, 300).setOrigin(.5);
+      const infoPanel = punchPanel(this, 371, 251, 232, 358);
+      const nameText = punchTitle(this, 270, 87, p.label, 34);
+      const roleText = punchText(this, 270, 128, p.role, 16, { color: PUNCH_STYLE.gold, wordWrap: { width: 202 } });
+      const divider = this.add.rectangle(371, 166, 202, 2, PUNCH_STYLE.frame);
+      const bonusTitle = punchTitle(this, 270, 179, '▲ BONUS', 22, { color: PUNCH_STYLE.mint });
+      const bonusDetail = punchText(this, 270, 209, p.bonus, 17, { lineSpacing: 6, wordWrap: { width: 202 } });
+      const malusY = Math.max(311, bonusDetail.y + bonusDetail.height + 12);
+      const malusTitle = punchTitle(this, 270, malusY, '▼ MALUS', 22, { color: '#ff9aca' });
+      const malusDetail = punchText(this, 270, malusY + 28, p.malus, 17, { lineSpacing: 5, wordWrap: { width: 202 } });
+      const prevBtn = punchButton(this, 63, 396, 80, 74, '‹', () => this.navigateChar(-1), true, 40);
+      const nextBtn = punchButton(this, 201, 396, 80, 74, '›', () => this.navigateChar(1), true, 40);
+      const dots = PLAYERS.map((_, i) => this.add.circle(132 + (i - 1) * 13, 396, 4,
+        i === this.charSelectIndex ? PUNCH_STYLE.accent : PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.accent));
+      const selectBtn = punchButton(this, W / 2, 472, W - 48, 62, `GIOCA CON ${p.label}  ►`, () => this.advance(), false, 29);
 
       this.pageObjects.add([
-        backdrop, header, counter, portrait, infoPanel,
+        backdrop, header, counter, portraitPanel, portrait, infoPanel,
         nameText, roleText, divider, bonusTitle, bonusDetail,
-        malusTitle, malusDetail, prevBtn, nextBtn, dots, selectBtn, selectBtnText
+        malusTitle, malusDetail, prevBtn, nextBtn, ...dots, selectBtn
       ]);
     }
 
     navigateChar(dir) {
-      if (this.page === 'select') {
+      if (this.page === 'select' && !optionsVisible()) {
         this.showSelection(this.charSelectIndex + dir);
       }
     }
 
     advance() { 
-      if (this.page === 'cover') this.showStory(0); 
+      if (optionsVisible()) return;
+      if (this.page === 'cover') this.showStory(0);
       else if (this.page === 'story') {
         if (this.storyPageIndex < STORY_PAGES.length - 1) this.showStory(this.storyPageIndex + 1);
         else this.showRules();
@@ -727,7 +618,7 @@
 
     handleAction(action) { 
       if (action === 'menu') this.showCover(); 
-      else if (action === 'exit') window.location.href = '../../hub/index.html';
+      else if (action === 'exit') exitPixelPunch();
       else if (action === 'story') this.showStory(0); 
       else if (action === 'rules') this.showRules(); 
       else if (action === 'attack' || action === 'special') this.advance(); 
@@ -745,20 +636,17 @@
 
     create() {
       const story = SCENARIO_STORIES[this.stage - 1];
-      this.cameras.main.setBackgroundColor('#080412');
-      this.add.rectangle(W / 2, H / 2, W, H, 0x04010b, 0.88);
-      const glow = this.add.rectangle(W / 2, H / 2, W - 38, H - 54, 0x35115b, 0.26).setStrokeStyle(5, 0xff3e91);
-      this.tweens.add({ targets: glow, alpha: 0.5, duration: 720, yoyo: true, repeat: -1 });
-      this.add.text(W / 2, 58, `SCENARIO ${this.stage} DI 5`, { fontFamily: 'monospace', fontSize: '23px', color: '#ffea00', fontStyle: 'bold', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5);
-      this.add.text(W / 2, 118, story.title, { fontFamily: 'monospace', fontSize: '27px', color: '#00f0ff', fontStyle: 'bold', align: 'center', wordWrap: { width: W - 64 }, stroke: '#000', strokeThickness: 4 }).setOrigin(0.5);
-      this.add.text(W / 2, 174, story.subtitle, { fontFamily: 'monospace', fontSize: '19px', color: '#ff3e91', fontStyle: 'bold', align: 'center', wordWrap: { width: W - 72 } }).setOrigin(0.5);
-      this.add.text(W / 2, 300, story.text, { fontFamily: 'sans-serif', fontSize: '18px', color: '#ffffff', align: 'center', lineSpacing: 8, wordWrap: { width: W - 76 } }).setOrigin(0.5);
-      const prompt = this.add.text(W / 2, H - 48, 'TOCCA A O B PER INIZIARE ►', { fontFamily: 'monospace', fontSize: '19px', color: '#00ffcc', fontStyle: 'bold', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5);
-      this.tweens.add({ targets: prompt, alpha: 0.35, duration: 520, yoyo: true, repeat: -1 });
+      punchBackdrop(this);
+      punchTitle(this, W / 2, 51, `SCENARIO ${this.stage} DI 5`, 26, { color: PUNCH_STYLE.gold }).setOrigin(.5);
+      punchRibbon(this, W / 2, 114, story.title, W - 76, 37);
+      punchPanel(this, W / 2, 289, W - 48, 239);
+      punchTitle(this, 45, 193, story.subtitle, 29, { color: PUNCH_STYLE.accentHex });
+      punchText(this, 45, 235, story.text, 21, { lineSpacing: 6, wordWrap: { width: W - 90 } });
+      punchButton(this, W / 2, H - 44, W - 48, 62, 'INIZIA ►', () => this.startScenario());
       this.started = false;
       this.actionHandler = event => {
         if (event.detail === 'menu') this.scene.start('SelectScene');
-        else if (event.detail === 'exit') window.location.href = '../../hub/index.html';
+        else if (event.detail === 'exit') exitPixelPunch();
         else if (event.detail === 'attack' || event.detail === 'special') this.startScenario();
       };
       window.addEventListener('pixelpunch-action', this.actionHandler);
@@ -768,10 +656,15 @@
     }
 
     startScenario() {
-      if (this.started) return;
+      if (this.started || optionsVisible()) return;
       this.started = true;
       playSfx('../../assets/audio/sfx_select.mp3');
-      this.scene.start('PowerShopScene', { character: this.character, stage: this.stage, score: this.score });
+      const pool = Phaser.Utils.Array.Shuffle(availablePowerups(this.stage));
+      const dropPowerKeys = pool.slice(0, 4).map(power => power.key);
+      const offers = this.stage === 1 ? [] : pool.filter(power => this.score >= getShopPrice(power, this.stage)).slice(0, 2);
+      const stageData = { character: this.character, stage: this.stage, score: this.score, dropPowerKeys };
+      if (offers.length) this.scene.start('PowerShopScene', { ...stageData, offers });
+      else this.scene.start('EnemyBriefingScene', stageData);
     }
   }
 
@@ -779,12 +672,14 @@
     constructor() { super('PowerShopScene'); }
 
     init(data) {
-      this.character = data.character || 'cristina';
-      this.stage = Phaser.Math.Clamp(data.stage || 1, 1, 5);
-      this.score = data.score || 0;
+      this.character = data.character;
+      this.stage = data.stage;
+      this.score = data.score;
+      this.dropPowerKeys = data.dropPowerKeys;
+      this.offers = data.offers;
       this.started = false;
-      const pool = Phaser.Utils.Array.Shuffle(availablePowerups(this.stage).slice());
-      this.offers = pool.slice(0, 4);
+      this.selectedIndex = this.offers.length;
+      this.stickDirection = 0;
     }
 
     preload() {
@@ -792,78 +687,91 @@
     }
 
     create() {
-      this.cameras.main.setBackgroundColor('#07030f');
-      this.add.rectangle(W / 2, H / 2, W - 18, H - 18, 0x130822, 0.99).setStrokeStyle(4, 0xffd43b);
-      this.add.rectangle(W / 2, 48, W - 42, 70, 0x291044, 0.98).setStrokeStyle(2, 0xff3e91, 0.75);
-      this.add.text(W / 2, 26, 'POWER SHOP', {
-        fontFamily: 'monospace', fontSize: '28px', color: '#ffea00', fontStyle: 'bold', stroke: '#7b176f', strokeThickness: 5
-      }).setOrigin(0.5);
-      this.add.text(W / 2, 63, `SCENARIO ${this.stage}  •  CREDITI ★ ${this.score}`, {
-        fontFamily: 'monospace', fontSize: '14px', color: '#00f0ff', fontStyle: 'bold'
-      }).setOrigin(0.5);
-      this.add.text(W / 2, 91, 'SCEGLI 1 BOOST PER TUTTO IL LIVELLO', {
-        fontFamily: 'monospace', fontSize: '11px', color: '#ffffff', fontStyle: 'bold'
-      }).setOrigin(0.5);
+      punchBackdrop(this);
+      punchRibbon(this, W / 2, 38, 'POWER SHOP', W - 108);
+      punchTitle(this, W / 2, 83, `SCENARIO ${this.stage}  •  CREDITI ★ ${this.score}`, 24, { color: PUNCH_STYLE.gold }).setOrigin(.5);
+      punchText(this, W / 2, 112, 'SCEGLI 1 BOOST PER TUTTO IL LIVELLO', 17).setOrigin(.5);
 
-      this.offers.forEach((power, index) => {
-        const column = index % 2;
-        const row = Math.floor(index / 2);
-        const x = 132 + column * 248;
-        const y = 180 + row * 151;
-        const cost = power.price + (this.stage - 1) * 100;
-        const affordable = this.score >= cost;
-        const card = this.add.rectangle(x, y, 224, 137, affordable ? 0x211035 : 0x19131d, 1)
-          .setStrokeStyle(3, affordable ? 0xff3e91 : 0x665b68)
-          .setInteractive({ useHandCursor: affordable });
-        this.add.rectangle(x, y - 50, 202, 25, affordable ? 0x3b1556 : 0x252027, 0.98);
-        this.add.text(x, y - 50, power.name, {
-          fontFamily: 'monospace', fontSize: '12px', color: affordable ? '#ffffff' : '#888888',
-          fontStyle: 'bold', align: 'center'
-        }).setOrigin(0.5);
-        this.add.rectangle(x - 70, y + 2, 72, 72, 0x080412, 0.9).setStrokeStyle(1, 0xffffff, 0.22);
-        const icon = this.add.image(x - 70, y + 2, `shop_power_${power.key}`).setDisplaySize(64, 64);
-        this.add.text(x - 22, y - 30, power.desc, {
-          fontFamily: 'sans-serif', fontSize: '11px', color: affordable ? '#eee5f8' : '#817986',
-          align: 'left', lineSpacing: 2, wordWrap: { width: 119 }
-        }).setOrigin(0, 0);
-        this.add.rectangle(x, y + 52, 202, 25, affordable ? 0x572276 : 0x29222c, 0.98);
-        this.add.text(x, y + 52, affordable ? `COMPRA  ★ ${cost}` : `SERVONO ★ ${cost}`, {
-          fontFamily: 'monospace', fontSize: '11px', color: affordable ? '#ffea00' : '#ff6677', fontStyle: 'bold'
-        }).setOrigin(0.5);
-        if (affordable) card.on('pointerdown', () => this.buy(power, cost));
-        void icon;
+      this.choices = this.offers.map((power, index) => {
+        const x = this.offers.length === 1 ? W / 2 : 138 + index * 236;
+        this.add.rectangle(x + 4, 260, 212, 234, PUNCH_STYLE.shadow);
+        const card = this.add.rectangle(x, 256, 212, 234, PUNCH_STYLE.panel)
+          .setInteractive({ useHandCursor: true });
+        card.on('pointerdown', () => this.confirmChoice(index));
+
+        punchTitle(this, x, 161, power.shopName || power.name, 24).setOrigin(.5);
+        this.add.rectangle(x, 217, 72, 72, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
+        this.add.image(x, 217, `shop_power_${power.key}`).setDisplaySize(64, 64);
+        punchText(this, x, 295, power.shopDescription, 17, {
+          align: 'center', lineSpacing: 2, wordWrap: { width: 186 }
+        }).setOrigin(.5);
+        this.add.rectangle(x, 350, 190, 31, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
+        punchTitle(this, x, 350, `COMPRA  ★ ${getShopPrice(power, this.stage)}`, 23, { color: PUNCH_STYLE.gold }).setOrigin(.5);
+        return card;
       });
 
-      const skip = this.add.text(W / 2, 472, 'NON COMPRARE  •  ENTRA IN AZIONE ►', {
-        fontFamily: 'monospace', fontSize: '14px', color: '#00ffcc', backgroundColor: '#281448',
-        padding: { x: 18, y: 11 }, fontStyle: 'bold'
-      }).setOrigin(0.5).setInteractive({ useHandCursor: true });
-      skip.on('pointerdown', () => this.continueGame(null));
+      const skip = punchButton(this, W / 2, 425, W - 64, 52, 'SALTA ►', () => this.confirmChoice(this.offers.length), true, 28);
+      this.choices.push(skip.getAt(1));
+      this.showSelection();
+      punchText(this, W / 2, 479, 'TOCCA UN BOOST PER ACQUISTARLO', 18).setOrigin(.5);
 
       this.actionHandler = event => {
         if (event.detail === 'menu') this.scene.start('SelectScene');
-        else if (event.detail === 'exit') window.location.href = '../../hub/index.html';
+        else if (event.detail === 'exit') exitPixelPunch();
+        else if (event.detail === 'attack') this.confirmChoice(this.selectedIndex);
       };
       window.addEventListener('pixelpunch-action', this.actionHandler);
       this.events.once('shutdown', () => window.removeEventListener('pixelpunch-action', this.actionHandler));
+      this.input.keyboard.on('keydown-LEFT', () => this.navigate(-1));
+      this.input.keyboard.on('keydown-RIGHT', () => this.navigate(1));
+      this.input.keyboard.on('keydown-A', () => this.navigate(-1));
+      this.input.keyboard.on('keydown-D', () => this.navigate(1));
+      this.input.keyboard.on('keydown-ENTER', () => this.confirmChoice(this.selectedIndex));
+      this.input.keyboard.on('keydown-SPACE', () => this.confirmChoice(this.selectedIndex));
     }
 
-    buy(power, cost) {
-      if (this.started || this.score < cost) return;
-      this.score -= cost;
-      playSfx('../../assets/audio/sfx_pickup.mp3');
-      this.continueGame(power.key);
+    update() {
+      const x = window.PixelPunchInput?.x || 0;
+      if (Math.abs(x) < 0.3) this.stickDirection = 0;
+      if (Math.abs(x) >= 0.6 && Math.sign(x) !== this.stickDirection) {
+        this.stickDirection = Math.sign(x);
+        this.navigate(this.stickDirection);
+      }
     }
 
-    continueGame(stagePower) {
-      if (this.started) return;
+    navigate(direction) {
+      if (this.started || optionsVisible()) return;
+      const count = this.choices.length;
+      this.selectedIndex = (this.selectedIndex + direction + count) % count;
+      this.showSelection();
+      playSfx('../../assets/audio/sfx_select.mp3');
+    }
+
+    showSelection() {
+      this.choices.forEach((card, index) => {
+        const selected = index === this.selectedIndex;
+        card.setFillStyle(selected ? PUNCH_STYLE.accentPanel : PUNCH_STYLE.panel);
+        card.setStrokeStyle(selected ? 4 : 2, selected ? PUNCH_STYLE.accent : PUNCH_STYLE.frame);
+      });
+    }
+
+    confirmChoice(index) {
+      if (this.started || optionsVisible()) return;
+      const power = this.offers[index];
+      if (power) {
+        const cost = getShopPrice(power, this.stage);
+        if (this.score < cost) return;
+        this.score -= cost;
+        playSfx('../../assets/audio/sfx_pickup.mp3');
+      }
       this.started = true;
       this.scene.start('EnemyBriefingScene', {
-        character: this.character, stage: this.stage, score: this.score, stagePower,
-        shopPowerKeys: this.offers.map(power => power.key)
+        character: this.character, stage: this.stage, score: this.score,
+        stagePower: power?.key ?? null, dropPowerKeys: this.dropPowerKeys
       });
     }
   }
+
 
   class EnemyBriefingScene extends Phaser.Scene {
     constructor() { super('EnemyBriefingScene'); }
@@ -873,14 +781,14 @@
       this.stage = Phaser.Math.Clamp(data.stage || 1, 1, 5);
       this.score = data.score || 0;
       this.stagePower = data.stagePower || null;
-      this.shopPowerKeys = data.shopPowerKeys || [];
+      this.dropPowerKeys = data.dropPowerKeys || [];
       this.started = false;
     }
 
     preload() {
       const firstEnemy = (this.stage - 1) * 4;
       for (let i = 0; i < 4; i++) {
-        this.load.spritesheet(`brief_enemy_${i}`, ROOT + `cattivi/${ENEMY_FILES[firstEnemy + i]}`, {
+        this.load.spritesheet(`brief_enemy_${firstEnemy + i}`, ROOT + `cattivi/${ENEMY_FILES[firstEnemy + i]}`, {
           frameWidth: 128, frameHeight: 128
         });
       }
@@ -888,52 +796,27 @@
 
     create() {
       const dossier = ENEMY_DOSSIERS[this.stage - 1];
-      this.cameras.main.setBackgroundColor('#07030f');
-      this.add.rectangle(W / 2, H / 2, W - 20, H - 20, 0x130822, 0.98).setStrokeStyle(4, 0xff3e91);
-      this.add.text(W / 2, 25, 'DOSSIER MINACCE', {
-        fontFamily: 'monospace', fontSize: '27px', color: '#ffea00', fontStyle: 'bold',
-        stroke: '#7b176f', strokeThickness: 5
-      }).setOrigin(0.5);
-      this.add.text(W / 2, 55, `SCENARIO ${this.stage} — NEMICI AVVISTATI`, {
-        fontFamily: 'monospace', fontSize: '13px', color: '#00f0ff', fontStyle: 'bold'
-      }).setOrigin(0.5);
+      punchBackdrop(this);
+      punchRibbon(this, W / 2, 30, 'DOSSIER MINACCE', W - 96, 29, true);
+      punchTitle(this, W / 2, 63, `SCENARIO ${this.stage} — NEMICI AVVISTATI`, 20, { color: PUNCH_STYLE.gold }).setOrigin(.5);
 
       dossier.forEach((enemyInfo, index) => {
-        const column = index % 2;
-        const row = Math.floor(index / 2);
-        const x = 132 + column * 248;
-        const y = 154 + row * 166;
-        this.add.rectangle(x, y, 226, 150, 0x211035, 0.98)
-          .setStrokeStyle(2, index % 2 ? 0xa260ff : 0xff3e91, 0.9);
-        this.add.rectangle(x - 68, y + 19, 82, 88, 0x090617, 0.8)
-          .setStrokeStyle(1, 0xffffff, 0.2);
-        this.add.rectangle(x, y - 43, 204, 1, index % 2 ? 0xa260ff : 0xff3e91, 0.55);
-        ensureActorSheet(this, `brief_enemy_${index}`, 12, 0xd13757 + (index + 1) * 1600);
-        this.add.sprite(x - 68, y + 19, `brief_enemy_${index}`, 0)
-          .setOrigin(0.5)
-          .setDisplaySize(96, 96);
-        this.add.text(x, y - 58, enemyInfo.name, {
-          fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', fontStyle: 'bold',
-          wordWrap: { width: 206 }, align: 'center'
-        }).setOrigin(0.5, 0);
-        this.add.text(x - 17, y - 29, enemyInfo.text, {
-          fontFamily: 'sans-serif', fontSize: '12px', color: '#e9ddff',
-          lineSpacing: 3, wordWrap: { width: 112 }, align: 'left'
-        }).setOrigin(0, 0);
+        const y = 116 + index * 90;
+        const spriteKey = `brief_enemy_${(this.stage - 1) * 4 + index}`;
+        punchPanel(this, W / 2, y, W - 48, 76);
+        this.add.rectangle(25, y, 5, 76, index % 2 ? PUNCH_STYLE.frame : PUNCH_STYLE.pink);
+        this.add.rectangle(65, y, 62, 62, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
+        ensureActorSheet(this, spriteKey, 12, 0xd13757 + (index + 1) * 1600);
+        this.add.sprite(65, y, spriteKey, 0).setDisplaySize(70, 70);
+        punchTitle(this, 107, y - 32, enemyInfo.name, 23, { color: '#ff9aca' });
+        punchText(this, 107, y - 4, enemyInfo.text, 17, { lineSpacing: 2, wordWrap: { width: W - 140 } });
       });
 
-      const promptBack = this.add.rectangle(W / 2, 466, W - 48, 54, 0x35115b, 0.96)
-        .setStrokeStyle(3, 0x00f0ff, 0.9);
-      const prompt = this.add.text(W / 2, 466, 'PREMI A O B  •  ENTRA IN AZIONE', {
-        fontFamily: 'monospace', fontSize: '15px', color: '#00ffcc', fontStyle: 'bold',
-        align: 'center',
-        stroke: '#000000', strokeThickness: 4
-      }).setOrigin(0.5);
-      this.tweens.add({ targets: [promptBack, prompt], alpha: 0.55, duration: 520, yoyo: true, repeat: -1 });
+      punchButton(this, W / 2, 466, W - 48, 62, 'ENTRA IN AZIONE ►', () => this.startGame());
 
       this.actionHandler = event => {
         if (event.detail === 'menu') this.scene.start('SelectScene');
-        else if (event.detail === 'exit') window.location.href = '../../hub/index.html';
+        else if (event.detail === 'exit') exitPixelPunch();
         else if (event.detail === 'attack' || event.detail === 'special') this.startGame();
       };
       window.addEventListener('pixelpunch-action', this.actionHandler);
@@ -943,12 +826,12 @@
     }
 
     startGame() {
-      if (this.started) return;
+      if (this.started || optionsVisible()) return;
       this.started = true;
       playSfx('../../assets/audio/sfx_select.mp3');
       this.scene.start('GameScene', {
         character: this.character, stage: this.stage, score: this.score,
-        stagePower: this.stagePower, shopPowerKeys: this.shopPowerKeys
+        stagePower: this.stagePower, dropPowerKeys: this.dropPowerKeys
       });
     }
   }
@@ -962,7 +845,7 @@
       this.stage = Phaser.Math.Clamp(data.stage || 1, 1, 5);
       this.score = data.score || 0;
       this.stagePower = data.stagePower || null;
-      this.shopPowerKeys = data.shopPowerKeys || [];
+      this.dropPowerKeys = data.dropPowerKeys || [];
       this.hp = 100;
       this.arenaIndex = 0;
       this.arenaLocked = false;
@@ -973,13 +856,18 @@
       this.bossSpawned = false;
       this.arenaRunId = 0;
       this.stageEnded = false;
+      this.bossDefeated = false;
       this.attackBusy = false;
       this.isGuarding = false;
       this.isPausedState = false;
+      this.optionsOpen = false;
+      this.pausedForOptions = false;
+      this.gameTime = 0;
       this.comboStep = 0;
       this.comboExpires = 0;
       this.specialReadyAt = 0;
-      this.scoreSaved = false;
+      this.scoreSaveTask = null;
+      this.navigationTask = null;
       this.bossHazards = [];
       this.activePowers = {};
       this.nextTimedDropAt = 12000;
@@ -1053,6 +941,7 @@
     }
 
     create() {
+      this.time.paused = false;
       this.createFallbacks();
       this.createAnimations();
       
@@ -1063,8 +952,14 @@
       this.createObjects();
       this.createHud();
       this.bindControls();
-      this.nextTimedDropAt = this.time.now + 12000;
       this.applyPurchasedPower();
+      if (this.stage === 1) {
+        const help = this.add.text(W / 2, 156, 'JOYSTICK  ·  A COLPISCI  ·  B SPECIALE', {
+          fontFamily: 'monospace', fontSize: '13px', color: '#ffffff', fontStyle: 'bold',
+          backgroundColor: '#21072f', padding: { x: 10, y: 8 }
+        }).setOrigin(0.5).setScrollFactor(0).setDepth(14000);
+        this.time.delayedCall(5000, () => help.destroy());
+      }
 
       this.cameras.main.setBounds(0, 0, WORLD_W, H);
       this.cameras.main.startFollow(this.player, true, 0.12, 0.12, -55, 0);
@@ -1237,52 +1132,32 @@
     createHud() {
       this.hud = this.add.container(0, 0).setScrollFactor(0).setDepth(10000);
       const playerColor = this.playerStats.color;
-      this.hudBack = this.add.rectangle(0, 0, W, 62, 0x05030b, 0.92)
+      this.hudBack = this.add.rectangle(0, 0, W, 62, PUNCH_STYLE.ink, 0.96)
         .setOrigin(0, 0)
-        .setStrokeStyle(2, playerColor, 0.75);
+        .setStrokeStyle(2, PUNCH_STYLE.frame);
 
-      this.leftHudPanel = this.add.rectangle(101, 31, 190, 48, 0x160b24, 0.96)
-        .setStrokeStyle(2, playerColor, 0.8);
-      this.centerHudPanel = this.add.rectangle(W / 2, 31, 104, 48, 0x081925, 0.96)
-        .setStrokeStyle(2, 0x00f0ff, 0.75);
-      this.rightHudPanel = this.add.rectangle(W - 101, 31, 190, 48, 0x1c1022, 0.96)
-        .setStrokeStyle(2, 0xffd43b, 0.72);
+      this.leftHudPanel = this.add.rectangle(101, 31, 190, 48, PUNCH_STYLE.panel).setStrokeStyle(1, PUNCH_STYLE.frame);
+      this.centerHudPanel = this.add.rectangle(W / 2, 31, 104, 48, PUNCH_STYLE.accentPanel).setStrokeStyle(1, PUNCH_STYLE.frame);
+      this.rightHudPanel = this.add.rectangle(W - 101, 31, 190, 48, PUNCH_STYLE.panel).setStrokeStyle(1, PUNCH_STYLE.frame);
 
-      this.hpLabel = this.add.text(13, 13, `♥ ${this.playerStats.label}`, {
-        fontFamily: 'monospace', fontSize: '11px', color: '#ffffff', fontStyle: 'bold'
-      });
-      this.hpValueText = this.add.text(189, 13, '100 HP', {
-        fontFamily: 'monospace', fontSize: '11px', color: '#ffea00', fontStyle: 'bold'
-      }).setOrigin(1, 0);
+      this.hpLabel = punchTitle(this, 13, 9, `♥ ${this.playerStats.label}`, 17);
+      this.hpValueText = punchText(this, 189, 12, '100 HP', 13, { color: PUNCH_STYLE.cream }).setOrigin(1, 0);
       this.hpBack = this.add.rectangle(13, 38, 176, 13, 0x260817).setOrigin(0, 0.5)
         .setStrokeStyle(1, 0xffffff, 0.25);
       this.hpBar = this.add.rectangle(15, 38, 172, 9, playerColor).setOrigin(0, 0.5);
       this.hpShine = this.add.rectangle(16, 35, 168, 2, 0xffffff, 0.38).setOrigin(0, 0.5);
 
-      this.stageText = this.add.text(W / 2, 31, `STAGE ${this.stage}/5\nFIGHT 1/5`, {
-        fontFamily: 'monospace', fontSize: '10px', color: '#65f6ff', fontStyle: 'bold',
-        align: 'center', lineSpacing: 2
-      }).setOrigin(0.5);
+      this.stageText = punchTitle(this, W / 2, 31, `STAGE ${this.stage}/5\nFIGHT 1/5`, 17, { align: 'center' }).setOrigin(.5);
 
-      this.scoreText = this.add.text(W - 13, 8, '', {
-        fontFamily: 'monospace', fontSize: '16px', color: '#ffeb4d', fontStyle: 'bold',
-        stroke: '#5c2300', strokeThickness: 3
-      }).setOrigin(1, 0);
-      this.specialLabel = this.add.text(W - 13, 35, 'SPECIAL', {
-        fontFamily: 'monospace', fontSize: '8px', color: '#86aaa4', fontStyle: 'bold'
-      }).setOrigin(1, 0.5);
-      this.specialBack = this.add.rectangle(W - 13, 47, 90, 8, 0x132d32).setOrigin(1, 0.5)
-        .setStrokeStyle(1, 0x33f5c0, 0.28);
-      this.specialBar = this.add.rectangle(W - 101, 47, 86, 4, 0x33f5c0, 0.72).setOrigin(0, 0.5);
-      this.powerStatusBack = this.add.rectangle(8, 67, 238, 43, 0x160722, 0.94)
-        .setOrigin(0, 0).setStrokeStyle(2, 0xff3e91, 0.9).setScrollFactor(0).setDepth(10002);
-      this.powerStatusTitle = this.add.text(17, 72, '⚡ BOOST ATTIVO', {
-        fontFamily: 'monospace', fontSize: '10px', color: '#00f0ff', fontStyle: 'bold'
-      }).setScrollFactor(0).setDepth(10003);
-      this.powerStatusText = this.add.text(17, 88, '', {
-        fontFamily: 'monospace', fontSize: '13px', color: '#ffea00', fontStyle: 'bold',
-        stroke: '#4b092e', strokeThickness: 3
-      }).setScrollFactor(0).setDepth(10003);
+      this.scoreText = punchTitle(this, W - 13, 7, '', 22, { color: PUNCH_STYLE.gold }).setOrigin(1, 0);
+      this.specialLabel = punchTitle(this, W - 13, 34, 'SPECIAL', 13, { color: PUNCH_STYLE.accentHex }).setOrigin(1, .5);
+      this.specialBack = this.add.rectangle(W - 13, 47, 90, 8, PUNCH_STYLE.accentPanel).setOrigin(1, 0.5)
+        .setStrokeStyle(1, PUNCH_STYLE.accent, 0.28);
+      this.specialBar = this.add.rectangle(W - 101, 47, 86, 4, PUNCH_STYLE.accent).setOrigin(0, 0.5);
+      this.powerStatusBack = this.add.rectangle(8, 67, 238, 43, PUNCH_STYLE.panel, 0.98)
+        .setOrigin(0, 0).setStrokeStyle(2, PUNCH_STYLE.accent).setScrollFactor(0).setDepth(10002);
+      this.powerStatusTitle = punchTitle(this, 17, 70, '⚡ BOOST ATTIVO', 15, { color: PUNCH_STYLE.accentHex }).setScrollFactor(0).setDepth(10003);
+      this.powerStatusText = punchTitle(this, 17, 88, '', 17, { color: PUNCH_STYLE.cream }).setScrollFactor(0).setDepth(10003);
 
       this.hud.add([
         this.hudBack, this.leftHudPanel, this.centerHudPanel, this.rightHudPanel,
@@ -1297,6 +1172,7 @@
       this.wasd = this.input.keyboard.addKeys('W,A,S,D,J,K,L,P');
       this.runKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
       this.input.keyboard.on('keydown-J', () => {
+        if (this.optionsOpen) return;
         if (this.isPausedState) this.resumeGame();
         else this.normalAttack();
       });
@@ -1306,29 +1182,30 @@
     }
 
     isPowerActive(key) {
-      return this.stagePower === key || (this.activePowers[key] || 0) > this.time.now;
+      return this.stagePower === key || (this.activePowers[key] || 0) > this.gameTime;
     }
 
     applyPurchasedPower() {
       if (!this.stagePower) return;
       const power = POWERUPS.find(item => item.key === this.stagePower);
       if (!power) return;
-      this.showPowerNotice(`${power.name} • VERSIONE LIVELLO`);
-      if (power.key === 'supercharge') this.specialReadyAt = 0;
-      if (power.key === 'supercharge') this.createEnergyAura();
+      this.showPowerNotice(`${power.shopName || power.name} ATTIVO • TUTTO LO SCENARIO`);
+      if (power.key === 'supercharge') {
+        this.specialReadyAt = 0;
+        this.createEnergyAura();
+      }
       if (power.key === 'vip') this.createVipAura();
     }
 
     showPowerNotice(message) {
-      const text = this.add.text(W / 2, 76, message, {
-        fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', fontStyle: 'bold',
-        backgroundColor: '#5d178d', padding: { x: 10, y: 6 }, stroke: '#000000', strokeThickness: 3
-      }).setOrigin(0.5).setScrollFactor(0).setDepth(15000);
+      const text = punchTitle(this, W / 2, 76, message, 19, {
+        color: PUNCH_STYLE.inkHex, backgroundColor: PUNCH_STYLE.accentHex, padding: { x: 10, y: 6 }
+      }).setOrigin(.5).setScrollFactor(0).setDepth(15000);
       this.tweens.add({ targets: text, alpha: 0, y: 62, delay: 900, duration: 350, onComplete: () => text.destroy() });
     }
 
     activatePower(power) {
-      this.activePowers[power.key] = this.time.now + power.duration;
+      this.activePowers[power.key] = this.gameTime + power.duration;
       this.showPowerNotice(`${power.name} • ${Math.round(power.duration / 1000)} SEC`);
       if (power.key === 'supercharge') {
         this.specialReadyAt = 0;
@@ -1355,7 +1232,7 @@
       const statuses = [];
       if (this.stagePower) {
         const purchased = POWERUPS.find(power => power.key === this.stagePower);
-        if (purchased) statuses.push(`${purchased.name} ∞`);
+        if (purchased) statuses.push(`${purchased.shopName || purchased.name} ∞`);
       }
       POWERUPS.forEach(power => {
         const remaining = (this.activePowers[power.key] || 0) - time;
@@ -1415,10 +1292,8 @@
         pickup = this.pickupGroup.create(x, y, `life_${lifeIndex}`).setDisplaySize(46, 46);
         pickup.kind = 'life'; pickup.value = lifeIndex === 1 ? 100 : 25;
       } else {
-        const offeredKeys = this.shopPowerKeys.length
-          ? this.shopPowerKeys
-          : availablePowerups(this.stage).map(power => power.key);
-        const pool = POWERUPS.filter(power => offeredKeys.includes(power.key) && power.key !== this.stagePower);
+        const pool = availablePowerups(this.stage, this.stagePower)
+          .filter(power => !this.dropPowerKeys.length || this.dropPowerKeys.includes(power.key));
         if (!pool.length) return;
         const power = Phaser.Math.RND.pick(pool);
         pickup = this.pickupGroup.create(x, y, `power_${power.key}`).setDisplaySize(48, 48);
@@ -1431,7 +1306,7 @@
     }
 
     togglePause() {
-      if (this.stageEnded) return;
+      if (this.stageEnded || this.optionsOpen) return;
       if (this.isPausedState) {
         this.resumeGame();
       } else {
@@ -1439,34 +1314,37 @@
       }
     }
 
-    pauseGame() {
-      if (this.isPausedState) return;
+    pauseGame(showOverlay = true) {
+      if (this.isPausedState || this.stageEnded) return;
       this.isPausedState = true;
       this.stopGuard();
+      this.player.setVelocity(0);
       this.physics.pause();
-      playSfx('../../assets/audio/sfx_select.mp3');
-      
+      this.time.paused = true;
+      this.pausedAnimations = [this.player, ...this.enemies.getChildren(), this.energyAura,
+        ...this.bossHazards.map(hazard => hazard.sprite)]
+        .filter(actor => actor?.anims?.isPlaying);
+      this.pausedAnimations.forEach(actor => actor.anims.pause());
+      if (!showOverlay) return;
+
       this.pauseOverlay = this.add.container(0, 0).setScrollFactor(0).setDepth(30000);
-      const bg = this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.8).setInteractive();
-      const text = this.add.text(W / 2, H / 2 - 20, 'GIOCO IN PAUSA', { fontFamily: 'monospace', fontSize: '26px', color: '#ffea00', fontStyle: 'bold' }).setOrigin(0.5);
-      const sub = this.add.text(W / 2, H / 2 + 25, 'PREMI A O TOCCA PER RIPRENDERE ►', { fontFamily: 'monospace', fontSize: '13px', color: '#00ffcc', fontStyle: 'bold' }).setOrigin(0.5);
-      
-      this.tweens.add({ targets: sub, alpha: 0.4, duration: 500, yoyo: true, repeat: -1 });
-      
-      this.time.delayedCall(200, () => {
-        if (this.isPausedState && bg.active) {
-          bg.on('pointerdown', () => this.resumeGame());
-        }
-      });
-      
-      this.pauseOverlay.add([bg, text, sub]);
+      const bg = this.add.rectangle(W / 2, H / 2, W, H, PUNCH_STYLE.ink, 0.84).setInteractive();
+      const panel = punchPanel(this, W / 2, H / 2, W - 80, 146);
+      const text = punchRibbon(this, W / 2, H / 2 - 33, 'GIOCO IN PAUSA', 275, 34);
+      const sub = punchButton(this, W / 2, H / 2 + 40, W - 112, 50, 'RIPRENDI ►', () => this.resumeGame(), true, 22);
+      bg.on('pointerdown', () => this.resumeGame());
+      this.pauseOverlay.add([bg, panel, text, sub]);
     }
 
     resumeGame() {
-      if (!this.isPausedState) return;
+      if (!this.isPausedState || this.optionsOpen) return;
       this.isPausedState = false;
       this.physics.resume();
-      playSfx('../../assets/audio/sfx_select.mp3');
+      this.time.paused = false;
+      this.pausedAnimations?.forEach(actor => {
+        if (actor.active) actor.anims.resume();
+      });
+      this.pausedAnimations = [];
       if (this.pauseOverlay) {
         this.pauseOverlay.destroy();
         this.pauseOverlay = null;
@@ -1474,6 +1352,20 @@
     }
 
     handleExternalAction(action) {
+      if (this.navigationTask) return;
+      if (action === 'options-open') {
+        this.optionsOpen = true;
+        this.pausedForOptions = !this.isPausedState && !this.stageEnded;
+        if (this.pausedForOptions) this.pauseGame(false);
+        return;
+      }
+      if (action === 'options-close') {
+        this.optionsOpen = false;
+        if (this.pausedForOptions) this.resumeGame();
+        this.pausedForOptions = false;
+        return;
+      }
+      if (this.optionsOpen) return;
       if (action === 'attack') {
         if (this.isPausedState) this.resumeGame();
         else this.normalAttack();
@@ -1491,24 +1383,40 @@
       }
     }
 
-    async saveScore() {
-      if (this.scoreSaved) return;
-      this.scoreSaved = true;
-      await savePixelPunchScore(this.score);
+    saveScore() {
+      if (!this.scoreSaveTask) {
+        const score = this.score;
+        this.scoreSaveTask = scoreSaveQueue.then(() => savePixelPunchScore(score));
+        scoreSaveQueue = this.scoreSaveTask;
+      }
+      return this.scoreSaveTask;
     }
 
     returnToMenu() {
-      this.stopGuard();
-      this.saveScore().finally(() => this.scene.start('SelectScene'));
+      return this.leaveGame(() => this.scene.start('SelectScene'));
     }
 
     exitToHub() {
-      this.stopGuard();
-      this.saveScore().finally(() => { window.location.href = '../../hub/index.html'; });
+      return this.leaveGame(exitPixelPunch);
     }
 
-    update(time, delta) {
+    leaveGame(navigate) {
+      if (this.navigationTask) return this.navigationTask;
+      const wasPaused = this.isPausedState;
+      this.stopGuard();
+      this.pauseGame(false);
+      this.navigationTask = this.saveScore().then(navigate).catch(error => {
+        this.navigationTask = null;
+        if (!wasPaused) this.resumeGame();
+        throw error;
+      });
+      return this.navigationTask;
+    }
+
+    update(_time, delta) {
       if (this.stageEnded || this.isPausedState) return;
+      this.gameTime += delta;
+      const time = this.gameTime;
       this.updatePlayerMovement();
       this.collectNearbyPickups();
       this.updateArena();
@@ -1640,7 +1548,7 @@
       boss.setDepth(boss.y);
       boss.hp = 200 + this.stage * 50; boss.maxHp = boss.hp; boss.damage = 18 + this.stage * 3;
       boss.speed = (70 + this.stage * 4) * BACKGROUND_SCALE * 1.05;
-      boss.nextAttack = this.time.now + 1900; boss.isBoss = true; boss.facing = side === 'left' ? 1 : -1;
+      boss.nextAttack = this.gameTime + 1900; boss.isBoss = true; boss.facing = side === 'left' ? 1 : -1;
       boss.pattern = this.stage;
       boss.shotKey = this.stage === 3 ? null : `boss_shot_${this.stage}`;
       
@@ -1661,6 +1569,9 @@
         fontFamily: 'monospace', fontSize: '13px', color: '#ffffff', fontStyle: 'bold',
         stroke: '#000000', strokeThickness: 4
       }).setOrigin(0.5).setScrollFactor(0).setDepth(10002);
+      this.powerStatusBack.setY(136);
+      this.powerStatusTitle.setY(141);
+      this.powerStatusText.setY(157);
       this.showBossCallout(['BRIEF BOMB', 'CIACK! CAMBIO CORSIA', 'TAXI DRIFT', 'REVISIONE', 'FINAL PITCH'][this.stage - 1]);
     }
 
@@ -1830,8 +1741,8 @@
 
       this.bossHazards.push({
         x, y, width, height,
-        delayEnds: this.time.now + delay,
-        ends: this.time.now + delay + duration,
+        delayEnds: this.gameTime + delay,
+        ends: this.gameTime + delay + duration,
         color, vx, circle, graphics, sprite,
         totalDelay: delay,
         hasHit: false
@@ -1973,7 +1884,7 @@
         boss.mode = 'rush';
         boss.rushTimeEnd = time + 9000;
         boss.nextAttack = time + 350;
-        this.showBossCallout('ATTACCO DIRETTO!');
+        this.showBossCallout('ORA COLPISCI!');
       } else {
         boss.nextAttack = time + 2400;
       }
@@ -1997,8 +1908,10 @@
     enemyAttack(enemy, time) {
       enemy.nextAttack = time + (enemy.isBoss ? 1100 : Math.max(1400, 2200 - this.stage * 150));
       enemy.stateLocked = true; enemy.setVelocity(0); this.playActorAnim(enemy, 'atk');
+      const attack = (enemy.attackVersion || 0) + 1;
+      enemy.attackVersion = attack;
       this.time.delayedCall(enemy.isBoss ? 450 : 220, () => {
-        if (!enemy.active || this.stageEnded) return;
+        if (!enemy.active || enemy.attackVersion !== attack || this.stageEnded) return;
         if (Math.abs(this.player.x - enemy.x) < (enemy.isBoss ? 155 : 118) * COMBAT_SCALE && Math.abs(this.player.y - enemy.y) < 54 * COMBAT_SCALE) {
           this.playFrameEffect('hitspark', this.player.x, this.player.y - 38 * COMBAT_SCALE, { tint: 0xff6a4d, scale: 0.25, spin: 35 });
           this.damagePlayer(enemy.damage);
@@ -2010,7 +1923,7 @@
       if (this.isGuarding) this.stopGuard();
       if (this.attackBusy || this.stageEnded || this.isPausedState) return;
       playSfx('../../assets/audio/sfx_punch.mp3');
-      const now = this.time.now;
+      const now = this.gameTime;
       this.comboStep = now <= this.comboExpires ? (this.comboStep % 3) + 1 : 1;
       this.comboExpires = now + 650;
       const waveMultiplier = this.comboStep === 3 && this.isPowerActive('wave')
@@ -2035,9 +1948,9 @@
       if (this.isGuarding) this.stopGuard();
       const superMultiplier = this.isPowerActive('supercharge') ? (this.stagePower === 'supercharge' ? 0.65 : 0) : 1;
       const cd = SPECIAL_COOLDOWN * (this.playerStats.cdMult || 1.0) * superMultiplier;
-      if (this.attackBusy || this.stageEnded || this.isPausedState || this.time.now < this.specialReadyAt) return;
+      if (this.attackBusy || this.stageEnded || this.isPausedState || this.gameTime < this.specialReadyAt) return;
       playSfx('../../assets/audio/sfx_special.mp3');
-      this.specialReadyAt = this.time.now + cd;
+      this.specialReadyAt = this.gameTime + cd;
       this.playSpecialAura();
       this.performAttack('atk_spec', 58, 190 * COMBAT_SCALE, 90 * COMBAT_SCALE, 250);
       this.cameras.main.shake(180, 0.006);
@@ -2072,7 +1985,7 @@
       const totalDmg = damage * (this.playerStats.dmgMult || 1.0) * powerDamage;
 
       this.time.delayedCall(impactDelay, () => {
-        if (!this.player.active) return;
+        if (!this.player.active || this.stageEnded) return;
         const hitX = this.player.x + this.player.facing * reach * 0.55;
         this.enemies.getChildren().slice().forEach(enemy => {
           if (!enemy.active) return;
@@ -2087,7 +2000,7 @@
     }
 
     damageEnemy(enemy, damage, isPoisonTick = false) {
-      if (enemy.stateLocked === 'ko') return;
+      if (this.stageEnded || enemy.stateLocked === 'ko') return;
       if (enemy.isBoss && enemy.mode !== 'rush') {
         playSfx('../../assets/audio/sfx_block.mp3');
         enemy.setTint(0x66eaff);
@@ -2102,11 +2015,13 @@
         spin: this.player.facing * 45
       });
       enemy.hp -= damage; enemy.setVelocity(0); enemy.stateLocked = true;
+      enemy.attackVersion = (enemy.attackVersion || 0) + 1;
       if (!isPoisonTick && this.isPowerActive('poison')) {
+        if (!(enemy.poisonUntil > this.gameTime)) enemy.nextPoisonTick = this.gameTime + 1000;
         enemy.poisonUntil = this.activePowers.poison || Number.MAX_SAFE_INTEGER;
-        enemy.nextPoisonTick = this.time.now + 1000;
       }
       if (enemy.hp <= 0) {
+        if (enemy.isBoss) this.bossDefeated = true;
         enemy.stateLocked = 'ko'; this.playActorAnim(enemy, 'ko');
         this.playFrameEffect('dustcloud', enemy.x, enemy.y - 12 * COMBAT_SCALE, {
           scale: enemy.isBoss ? 0.52 : 0.34, grow: 1.6, duration: 420, alpha: 0.9
@@ -2207,11 +2122,11 @@
     }
 
     damagePlayer(damage) {
-      if (this.time.now < this.player.invulnerableUntil || this.stageEnded) return;
+      if (this.gameTime < this.player.invulnerableUntil || this.stageEnded || this.bossDefeated || this.isPausedState) return;
 
       if (this.isPowerActive('vip') && this.stagePower !== 'vip') {
         playSfx('../../assets/audio/sfx_block.mp3');
-        this.player.invulnerableUntil = this.time.now + 220;
+        this.player.invulnerableUntil = this.gameTime + 220;
         return;
       }
 
@@ -2226,7 +2141,7 @@
       playSfx('../../assets/audio/sfx_hurt.mp3');
       const vipReduction = this.stagePower === 'vip' ? 0.65 : 1;
       const actualDmg = damage * (this.playerStats.dmgTakenMult || 1.0) * vipReduction;
-      this.hp = Math.max(0, this.hp - actualDmg); this.player.invulnerableUntil = this.time.now + 700;
+      this.hp = Math.max(0, this.hp - actualDmg); this.player.invulnerableUntil = this.gameTime + 700;
       this.player.setTintFill(0xffffff); this.player.play(`${this.character}_hurt`, true);
       this.cameras.main.shake(130, 0.008);
       this.time.delayedCall(120, () => { if (this.player.active) this.player.clearTint(); });
@@ -2234,7 +2149,7 @@
     }
 
     checkArenaClear() {
-      if (!this.arenaLocked || this.enemies.countActive(true) > 0) return;
+      if (this.stageEnded || !this.arenaLocked || this.enemies.countActive(true) > 0) return;
       const quotaComplete = this.arenaSpawned >= this.arenaQuota && this.arenaDefeated >= this.arenaQuota;
       if (!quotaComplete) return;
       if (this.arenaIndex === BOSS_ARENA_INDEX) {
@@ -2256,6 +2171,7 @@
     }
 
     stageClear() {
+      if (this.stageEnded) return;
       this.stageEnded = true; this.player.setVelocity(0); this.showBanner('stageclear', 1250);
       playSfx('../../assets/audio/sfx_win.mp3');
       this.time.delayedCall(1750, () => {
@@ -2268,27 +2184,22 @@
       this.saveScore();
       playSfx('../../assets/audio/sfx_win.mp3');
       this.cameras.main.setScroll(0, 0);
-      const panel = this.add.rectangle(W / 2, H / 2, 320, 250, 0x080412, 0.96).setScrollFactor(0).setDepth(13001).setStrokeStyle(3, 0xffd43b);
-      const title = this.add.text(W / 2, 260, 'PIXEL PUNCH\nCOMPLETATO!', { align: 'center', fontFamily: 'monospace', fontSize: '26px', color: '#ffdc4d', fontStyle: 'bold' }).setOrigin(0.5).setScrollFactor(0).setDepth(13001);
-      const button = this.add.text(W / 2, 390, 'TORNA ALLA SELEZIONE', { fontFamily: 'monospace', fontSize: '14px', backgroundColor: '#7028aa', padding: { x: 15, y: 11 } }).setOrigin(0.5).setScrollFactor(0).setDepth(13001).setVisible(false);
+      punchPanel(this, W / 2, 213, 358, 178).setScrollFactor(0).setDepth(13001);
+      punchTitle(this, W / 2, 211, 'PIXEL PUNCH\nCOMPLETATO!', 45, { align: 'center', color: PUNCH_STYLE.accentHex })
+        .setOrigin(.5).setScrollFactor(0).setDepth(13002);
       ArcadeGameShell.showEndActions({ onRetry: () => this.scene.start('SelectScene'), onExit: () => this.exitToHub() });
-      void panel; void title;
     }
 
     gameOver() {
+      if (this.stageEnded) return;
       this.stageEnded = true; this.player.setVelocity(0); this.player.play(`${this.character}_ko`, true);
       this.playFrameEffect('dustcloud', this.player.x, this.player.y - 10 * COMBAT_SCALE, { scale: 0.38, grow: 1.7, duration: 460 });
       this.saveScore();
       playSfx('../../assets/audio/sfx_gameover.mp3');
       const shade = this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.72).setScrollFactor(0).setDepth(12500);
       const over = fitImage(this.add.image(W / 2, H / 2, 'gameover'), W * 0.9, H * 0.35).setScrollFactor(0).setDepth(12501);
-      const retry = this.add.text(W / 2, 380, 'RIPROVA', { fontFamily: 'monospace', fontSize: '20px', color: '#ffffff', backgroundColor: '#c71950', padding: { x: 32, y: 13 } }).setOrigin(0.5).setScrollFactor(0).setDepth(12502).setVisible(false);
-      retry.on('pointerdown', () => this.scene.restart({
-        character: this.character, stage: this.stage, score: this.score,
-        stagePower: this.stagePower, shopPowerKeys: this.shopPowerKeys
-      }));
       ArcadeGameShell.showEndActions({
-        onRetry: () => this.scene.restart({ character: this.character, stage: this.stage, score: this.score, stagePower: this.stagePower, shopPowerKeys: this.shopPowerKeys }),
+        onRetry: () => this.scene.start('ScenarioIntroScene', { character: this.character, stage: 1, score: 0 }),
         onExit: () => this.exitToHub()
       });
       void shade; void over;
@@ -2377,5 +2288,11 @@
   };
 
   window.PixelPunchV2 = { config, PLAYERS, ENEMY_FILES, BOSS_FILES };
-  window.pixelPunchV2Game = new Phaser.Game(config);
+  const launch = () => { window.pixelPunchV2Game = new Phaser.Game(config); };
+  if (document.fonts?.load) {
+    Promise.allSettled([
+      document.fonts.load('800 32px "Pixel Punch Display"'),
+      document.fonts.load('700 18px "Pixel Punch Text"')
+    ]).then(launch);
+  } else launch();
 })();

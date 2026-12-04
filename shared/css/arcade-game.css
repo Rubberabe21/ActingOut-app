@@ -27,7 +27,6 @@ body {
   padding: 0;
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: none;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -130,6 +129,9 @@ body {
   gap: 12px;
   color: #ffffff;
   text-align: center;
+  max-height: calc(100svh - 28px);
+  overflow: auto;
+  touch-action: pan-y;
 }
 
 .modal-title {
@@ -159,4 +161,113 @@ body {
 
 .close-modal-btn {
   cursor: pointer;
+}
+
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid #fff600 !important;
+  outline-offset: 2px;
+}
+
+.control-deck, canvas { touch-action: none; }
+input, textarea { user-select: text; -webkit-user-select: text; }
+
+@media (orientation: landscape) and (max-height: 540px) {
+  #game-wrapper, #wrapper {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(176px, 2fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: stretch;
+    column-gap: 8px;
+    width: min(100vw, 840px) !important;
+    max-width: 100vw !important;
+  }
+  #game-wrapper .top-header, #wrapper .top-header { grid-column: 1 / -1; }
+  #game-wrapper #canvas-container, #wrapper #canvas-container {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    aspect-ratio: auto;
+    margin: 0;
+  }
+  #game-wrapper #canvas-container canvas { object-fit: contain; }
+  #game-wrapper .control-deck, #wrapper .control-deck {
+    width: 100%;
+    align-self: center;
+    justify-self: center;
+    min-height: 0;
+    min-width: 0;
+    margin: 0;
+  }
+  #game-wrapper .joystick-zone, #wrapper .joystick-zone {
+    width: clamp(70px, 14vw, 122px);
+    height: clamp(70px, 14vw, 122px);
+  }
+}
+#arcade-end-actions {
+  position: absolute;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 8px 8px clamp(8px, 5%, 24px);
+  touch-action: pan-y;
+}
+
+.arcade-end-card {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 350px);
+  max-height: 100%;
+  overflow: auto;
+  padding: 4px;
+  text-align: center;
+  overscroll-behavior: contain;
+}
+
+.arcade-end-signup {
+  padding: 8px;
+  color: #fff;
+  background: #100820;
+  border: 2px solid #ff3e91;
+}
+
+.arcade-end-signup p {
+  margin: 0 0 6px;
+  font: 700 clamp(12px, 3vw, 15px)/1.35 'Courier New', monospace;
+}
+
+.arcade-end-signup strong {
+  display: block;
+  color: #ff9fbd;
+}
+
+.arcade-end-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.arcade-end-card button {
+  width: 100%;
+  min-height: 44px;
+  padding: 4px;
+  border: 2px solid #fff;
+  border-radius: 2px;
+  background: #b9003f;
+  color: #fff;
+  font: 900 clamp(12px, 3vw, 15px) 'Courier New', monospace;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
+}
+
+.arcade-end-tabs button:last-child {
+  border-color: #00f3ff;
+  background: #09182a;
+  color: #00f3ff;
+}
+
+.arcade-end-card button:disabled {
+  opacity: 0.6;
 }

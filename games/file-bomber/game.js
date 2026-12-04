@@ -5,6 +5,32 @@ const COLS = 13, ROWS = 15, CELL_SIZE = 26, HUD_HEIGHT = 44;
 const CANVAS_W = COLS * CELL_SIZE;
 const CANVAS_H = ROWS * CELL_SIZE + HUD_HEIGHT;
 canvas.width = CANVAS_W; canvas.height = CANVAS_H;
+ctx.imageSmoothingEnabled = false;
+
+function resizeDrawingSurface() {
+  const scale = Math.min(canvas.clientWidth / CANVAS_W, canvas.clientHeight / CANVAS_H);
+  if (!scale) return;
+  const density = Math.max(1, Math.min(3, scale * (window.devicePixelRatio || 1)));
+  const width = Math.round(CANVAS_W * density), height = Math.round(CANVAS_H * density);
+  if (canvas.width === width && canvas.height === height) return;
+  canvas.width = width;
+  canvas.height = height;
+  ctx.setTransform(width / CANVAS_W, 0, 0, height / CANVAS_H, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+}
+
+if (typeof ResizeObserver === 'function') new ResizeObserver(resizeDrawingSurface).observe(canvas);
+window.addEventListener('resize', resizeDrawingSurface);
+resizeDrawingSurface();
+
+const menuColors = {
+  ground: '#0b1821', sheet: '#14242e', key: '#20353e', edge: '#496773', shadow: '#071016',
+  paper: '#f5ead3', muted: '#b6c2bf', cyan: '#7de8dc', gold: '#f6c871', coral: '#ff9a87'
+};
+const headingFont = size => `800 ${size}px "Barlow Condensed", "Arial Narrow", sans-serif`;
+const labelFont = size => `700 ${size}px "Atkinson Hyperlegible Next", sans-serif`;
+const countFont = size => `700 ${size}px "Courier New", monospace`;
+const shortLandscape = window.matchMedia?.('(orientation: landscape) and (max-height: 540px)');
 
 let joySensitivity = parseFloat(localStorage.getItem('cyberRun_joySens')) || 1.0;
 
@@ -24,14 +50,30 @@ const btnOpenPerks = document.getElementById('btnOpenPerks');
 const btnClosePerks = document.getElementById('btnClosePerks');
 const perksModal = document.getElementById('perksModal');
 const vsRoomInput = document.getElementById('vsRoomInput');
+const vsJoinForm = document.getElementById('vsJoinForm');
+const btnVSJoin = document.getElementById('btnVSJoin');
+const btnVSBack = document.getElementById('btnVSBack');
+const vsStatus = document.getElementById('vsStatus');
+const vsJoinFeedback = document.getElementById('vsJoinFeedback');
+const btnSaveStory = document.getElementById('btnSaveStory');
+const btnPauseStory = document.getElementById('btnPauseStory');
+const fighterPicker = document.getElementById('file-fighter-picker');
+const fighterImage = document.getElementById('file-picker-image');
+const fighterName = document.getElementById('file-picker-name');
+const fighterRole = document.getElementById('file-picker-role');
+const fighterBonus = document.getElementById('file-picker-bonus');
+const fighterBonusDetail = document.getElementById('file-picker-bonus-detail');
+const fighterMalus = document.getElementById('file-picker-malus');
+const fighterMalusDetail = document.getElementById('file-picker-malus-detail');
 
 vsRoomInput.addEventListener('input', () => {
   vsRoomInput.value = vsRoomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-  vsRoomCode = vsRoomInput.value;
 });
+vsJoinForm.addEventListener('submit', event => { event.preventDefault(); joinVSRoom(); });
+btnVSBack.onclick = () => { leaveVSRoom(); state = 'VS_MENU'; };
 
 window.addEventListener('beforeunload', () => {
-  if (vsChannel && supabaseClient) supabaseClient.removeChannel(vsChannel);
+  vsSocket?.close();
 });
 
 sensSlider.value = joySensitivity;
@@ -45,15 +87,31 @@ sensSlider.oninput = () => {
 };
 
 btnOpenSettings.onclick = () => {
+  if (state === 'STORY_EXIT' || storyNavigationPending) return;
   if (state === 'playing') state = 'PAUSE';
+  btnSaveStory.hidden = !canSaveStory();
+  btnSaveStory.textContent = 'SALVA PARTITA';
   renderOptionButtons();
   ArcadeGameShell.showModal(settingsModal);
+};
+
+btnSaveStory.onclick = async () => {
+  if (!canSaveStory()) return;
+  btnSaveStory.disabled = true;
+  btnSaveStory.textContent = 'SALVATAGGIO…';
+  btnSaveStory.textContent = await saveStoryProgress() ? 'PARTITA SALVATA ✓' : 'SALVATAGGIO NON RIUSCITO';
+  btnSaveStory.disabled = false;
+};
+btnPauseStory.onclick = () => {
+  if (storyNavigationPending) return;
+  if (state === 'playing') { saveStoryMessage = ''; resetMovement(); state = 'PAUSE'; }
+  else if (state === 'PAUSE') state = 'playing';
 };
 
 btnCloseSettings.onclick = () => {
   ArcadeGameShell.hideModal(settingsModal);
   getAC();
-  if (state === 'PAUSE') state = 'playing';
+  if (state === 'PAUSE' && !storyNavigationPending) state = 'playing';
 };
 
 ArcadeGameShell.bindModalTransition(btnOpenRules, settingsModal, rulesModal);
@@ -61,17 +119,24 @@ ArcadeGameShell.bindModalTransition(btnCloseRules, rulesModal, settingsModal);
 ArcadeGameShell.bindModalTransition(btnOpenPerks, settingsModal, perksModal);
 ArcadeGameShell.bindModalTransition(btnClosePerks, perksModal, settingsModal);
 
-btnMenuTop.onclick = () => {
+btnMenuTop.onclick = async () => {
+  if (state === 'STORY_EXIT' || storyNavigationPending) return;
   getAC();
+  if (canSaveStory() && !(await saveBeforeLeavingStory())) return;
   if (gameMode === 'vs') leaveVSRoom();
   bombs = []; explosions = []; powerups = []; enemies = [];
   gameMode = 'story'; state = 'COVER';
 };
 
 btnExitTop.onclick = async () => {
+  if (state === 'STORY_EXIT' || storyNavigationPending) return;
   getAC();
-  if (gameMode === 'vs') { await leaveVSRoom(); ArcadeGameShell.navigateToHub(); }
-  else { await exitGame(score); }
+  if (canSaveStory()) {
+    if (!(await saveBeforeLeavingStory())) return;
+    resetMovement(); state = 'STORY_EXIT';
+    saveScore(score, { countGame: false });
+  }
+  await exitGame().catch(error => console.warn('Uscita non riuscita:', error));
 };
 
 // ASSETS PNG
@@ -116,6 +181,48 @@ function drawCrispText(text, x, y, font, color, align = 'center', strokeColor = 
   ctx.restore();
 }
 
+function drawWrappedText(text, x, centerY, maxWidth, lineHeight, font, color, align = 'center') {
+  ctx.save();
+  ctx.font = font;
+  const lines = [];
+  let line = '';
+  for (const word of text.split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  ctx.restore();
+
+  const top = centerY - (lines.length - 1) * lineHeight / 2;
+  lines.forEach((value, index) => drawCrispText(value, x, top + index * lineHeight, font, color, align, null));
+}
+
+function drawMenuText(text, x, y, font, color = menuColors.paper, align = 'center') {
+  drawCrispText(text, x, y, font, color, align, null);
+}
+
+function drawMenuPanel(x, y, width, height, fill = menuColors.sheet, edge = menuColors.edge) {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, 4);
+  ctx.fill();
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+function drawMenuSurface() {
+  ctx.fillStyle = menuColors.ground;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.fillStyle = '#29404a50';
+  for (let x = 24; x < CANVAS_W; x += 24) ctx.fillRect(x, 0, 1, CANVAS_H);
+}
+
 const ERAS_INFO = [
   { era: 1, name: "ERA 1: GLITCH .GIF", monster: "Glitch .GIF", boss: "MEGA GIF CORROTTO", colBase: "#ff007f", colTough: "#ffaa00", filterTough: "hue-rotate(60deg) saturate(200%)", storyEra: ["I vecchi raster animati sono impazziti!", "I file .GIF corrotti mutano nel server.", "Pulisci la cartella prima della consegna!"], storyBoss: ["Un Loop Infinito blocca il rendering!", "La bozza gigante resiste a 8 colpi.", "Patrolling lineare continuo ad alta stabilità!"] },
   { era: 2, name: "ERA 2: BUG 404", monster: "Bug 404", boss: "KERNEL PANIC 404", colBase: "#ff0033", colTough: "#aa00ff", filterTough: "hue-rotate(270deg) saturate(250%)", storyEra: ["I collegamenti dei layout si sono spezzati!", "I Bug 404 rimbalzano all'impazzata.", "Elimina le varianti viola corazzate!"], storyBoss: ["Kernel Panic! Schermata blu imminente.", "Spazza via i blocchi corrotti al suo passaggio!", "Supera ogni ostacolo per travolgerti!"] },
@@ -131,8 +238,46 @@ const CHARACTERS = {
 
 const charList = ['LAURA', 'GUIDO'];
 let charSelectIndex = 0;
+let displayedFighter = null;
 let currentBoss = CHARACTERS.LAURA;
-let scoreSavedForCurrentGame = false;
+let storyScoreSubmission = null;
+let storyScoreQueue = Promise.resolve();
+
+function changeStoryCharacter(direction) {
+  charSelectIndex = (charSelectIndex + direction + charList.length) % charList.length;
+}
+
+function updateFighterPicker() {
+  const visible = state === 'CHAR_SELECT';
+  if (fighterPicker.hidden === visible) fighterPicker.hidden = !visible;
+  if (!visible) return;
+  const character = CHARACTERS[charList[charSelectIndex]];
+  if (displayedFighter === character.id) return;
+  displayedFighter = character.id;
+  fighterPicker.style.setProperty('--fb-character', character.id === 'LAURA' ? menuColors.cyan : menuColors.gold);
+  fighterImage.src = character.portrait.src;
+  fighterName.textContent = character.name;
+  fighterRole.textContent = character.role;
+  fighterBonus.textContent = character.perkBonusTitle;
+  fighterBonusDetail.textContent = character.perkBonusDesc;
+  fighterMalus.textContent = character.perkMalusTitle;
+  fighterMalusDetail.textContent = character.perkMalusDesc;
+}
+
+document.getElementById('file-picker-prev').onclick = () => {
+  getAC();
+  changeStoryCharacter(-1);
+  updateFighterPicker();
+};
+document.getElementById('file-picker-next').onclick = () => {
+  getAC();
+  changeStoryCharacter(1);
+  updateFighterPicker();
+};
+document.getElementById('file-picker-play').onclick = () => {
+  advanceMenuState();
+  updateFighterPicker();
+};
 
 const FILE_BLOCK_TYPES = [
   { key: 'JPG', label: '.JPG', hp: 1, bg: '#1c2838', border: '#2a6090', textCol: '#88c0ff', pts: 20, dropChance: 0.18 },
@@ -142,61 +287,167 @@ const FILE_BLOCK_TYPES = [
   { key: 'PDF', label: '.PDF', hp: 3, bg: '#380008', border: '#ff0044', textCol: '#ff5577', pts: 120, dropChance: 0.55 }
 ];
 
-const STORY_SAVE_KEY = 'cyberRun_storySave';
+const STORY_GAME = 'file-bomber';
+let saveStoryMessage = '';
+let storySave = null;
+let storyLoaded = false;
+let storyLoadRequest = null;
+let storySaveQueue = Promise.resolve();
+let storyNavigationPending = false;
+let storyResetPending = false;
+let storyMenuMessage = '';
 
 function getStorySave() {
-  const rawSave = localStorage.getItem(STORY_SAVE_KEY);
-  if (!rawSave) return null;
-  try {
-    const saved = JSON.parse(rawSave);
-    if (!Number.isInteger(saved.level) || saved.level < 1 || saved.level > 50 ||
-        !Number.isFinite(saved.score) || !Number.isInteger(saved.lives) || saved.lives <= 0 ||
-        !Number.isInteger(saved.currentEraIndex) || !['LAURA', 'GUIDO'].includes(saved.currentBoss) ||
-        !saved.playerStats) return null;
-    return saved;
-  } catch (_) { return null; }
+  return storyResetPending ? null : storySave;
+}
+
+function validateStorySave(saved) {
+  if (!Number.isInteger(saved?.level) || saved.level < 1 || saved.level > 50 ||
+      !Number.isFinite(saved.score) || !Number.isInteger(saved.lives) || saved.lives <= 0 ||
+      !['LAURA', 'GUIDO'].includes(saved.currentBoss) ||
+      !['maxBombs', 'bombRange', 'speed'].every(key => Number.isFinite(saved.playerStats?.[key]))) return null;
+  if (saved.board) {
+    const { map, blockData, player, bombs, explosions, powerups, enemies } = saved.board;
+    const gridHasSize = grid => Array.isArray(grid) && grid.length === ROWS &&
+      grid.every(row => Array.isArray(row) && row.length === COLS);
+    if (!gridHasSize(map) || !gridHasSize(blockData) ||
+        ![bombs, explosions, powerups, enemies].every(Array.isArray) ||
+        !Number.isFinite(player?.x) || !Number.isFinite(player?.y)) return null;
+  }
+  return saved;
+}
+
+function loadStoryProgress() {
+  if (storyLoaded) return Promise.resolve(true);
+  storyLoadRequest ??= ArcadeApi.getSession()
+    .then(() => ArcadeApi.request('story-load', { game: STORY_GAME }))
+    .then(({ save }) => {
+      storySave = validateStorySave(save);
+      storyLoaded = true;
+      storyMenuMessage = '';
+      return true;
+    }).catch(error => {
+      storyMenuMessage = 'SALVATAGGIO NON DISPONIBILE · RIPROVA';
+      console.warn('Caricamento Storia non riuscito:', error);
+      return false;
+    }).finally(() => { storyLoadRequest = null; });
+  return storyLoadRequest;
+}
+
+function writeStorySave(action, save) {
+  storySaveQueue = storySaveQueue.then(async () => {
+    const user = await ArcadeApi.getSession();
+    const payload = { game: STORY_GAME, expectedUserId: user.id };
+    if (save) payload.save = save;
+    try {
+      await ArcadeApi.request(action, payload);
+    } catch (error) {
+      if (error.status && error.status < 500) throw error;
+      await ArcadeApi.request(action, payload);
+    }
+    storySave = save ?? null;
+    return true;
+  }).catch(error => {
+    console.warn('Salvataggio Storia non riuscito:', error);
+    return false;
+  });
+  return storySaveQueue;
 }
 
 function saveStoryProgress() {
-  if (gameMode !== 'story' || lives <= 0 || level > 50) return;
-  localStorage.setItem(STORY_SAVE_KEY, JSON.stringify({
+  if (gameMode !== 'story' || lives <= 0 || level > 50 || !map.length) return Promise.resolve(false);
+  return writeStorySave('story-save', structuredClone({
     level, score, lives, currentBoss: currentBoss.id,
     playerStats: { maxBombs: player.maxBombs, bombRange: player.bombRange, speed: player.speed },
-    currentEraIndex
+    currentEraIndex,
+    board: {
+      state: state === 'ERA_INTRO' ? 'ERA_INTRO' : 'playing',
+      player, map, blockData, bombs, explosions, powerups, enemies, storyBlocksWithoutDrop
+    }
   }));
 }
 
-function deleteStorySave() { localStorage.removeItem(STORY_SAVE_KEY); }
+function canSaveStory() {
+  return gameMode === 'story' && ['playing', 'PAUSE', 'ERA_INTRO'].includes(state);
+}
+
+function showStorySaveFailure() {
+  resetMovement(); state = 'PAUSE'; saveStoryMessage = 'SALVATAGGIO NON RIUSCITO';
+}
+
+async function saveBeforeLeavingStory() {
+  storyNavigationPending = true;
+  const saving = saveStoryProgress();
+  if (state === 'playing') { resetMovement(); state = 'PAUSE'; }
+  const saved = await saving;
+  storyNavigationPending = false;
+  if (!saved) showStorySaveFailure();
+  return saved;
+}
+
+async function saveFromPause() {
+  saveStoryMessage = 'SALVATAGGIO…';
+  saveStoryMessage = await saveStoryProgress() ? 'PARTITA SALVATA ✓' : 'SALVATAGGIO NON RIUSCITO';
+}
+
+function resetMovement() {
+  Object.keys(keys).forEach(code => { keys[code] = false; });
+  resetJoy();
+}
+
+async function deleteStorySave() {
+  storyResetPending = true;
+  if (!(await writeStorySave('story-clear'))) return false;
+  storyResetPending = false;
+  return true;
+}
 
 function getModeMenuOptions() {
   const options = getStorySave()
-    ? [{ action: 'continue', label: 'CONTINUA STORIA', color: '#00ffcc' }, { action: 'new', label: 'NUOVA STORIA', color: '#ffea00' }]
-    : [{ action: 'new', label: 'NUOVA STORIA', color: '#ffea00' }];
-  options.push({ action: 'vs', label: 'MULTIPLAYER VS', color: '#ff0055' });
+    ? [{ action: 'continue', label: 'CONTINUA', color: '#00ffcc' }, { action: 'new', label: 'NUOVA PARTITA', color: '#ffea00' }]
+    : [{ action: 'new', label: 'GIOCA IN SINGOLO', color: '#ffea00' }];
+  options.push({ action: 'vs', label: 'GIOCA CON AMICI', color: '#ff0055' });
   return options;
 }
 
-function startNewStoryFlow() {
-  if (getStorySave() && !window.confirm('Vuoi iniziare una nuova storia? Il salvataggio attuale verrà cancellato.')) return;
-  deleteStorySave(); gameMode = 'story'; state = 'STORY';
+async function startNewStoryFlow() {
+  storyNavigationPending = true;
+  try {
+    if (!(await loadStoryProgress())) return;
+    if (getStorySave() && !window.confirm('Vuoi iniziare una nuova storia? Il salvataggio attuale verrà cancellato.')) return;
+    if ((storySave || storyResetPending) && !(await deleteStorySave())) {
+      storyMenuMessage = 'SALVATAGGIO NON DISPONIBILE · RIPROVA';
+      return;
+    }
+    storyMenuMessage = '';
+    gameMode = 'story'; state = 'STORY';
+  } finally {
+    storyNavigationPending = false;
+  }
 }
 
 function continueStory() {
-  const saved = getStorySave();
+  const saved = structuredClone(getStorySave());
   if (!saved) { modeMenuIndex = 0; return; }
-  gameMode = 'story'; currentBoss = CHARACTERS[saved.currentBoss];
+  gameMode = 'story'; currentBoss = CHARACTERS[saved.currentBoss]; storyScoreSubmission = null;
   charSelectIndex = charList.indexOf(saved.currentBoss);
-  level = saved.level; score = saved.score; lives = saved.lives; currentEraIndex = saved.currentEraIndex;
-  loadLevel({ skipStorySave: true });
-  player.maxBombs = saved.playerStats.maxBombs;
-  player.bombRange = saved.playerStats.bombRange;
-  player.speed = saved.playerStats.speed;
+  level = saved.level; score = saved.score; lives = saved.lives;
+  currentEraIndex = Math.min(5, Math.floor((level - 1) / 10) + 1);
+  if (saved.board) {
+    ({ player, map, blockData, bombs, explosions, powerups, enemies, storyBlocksWithoutDrop } = saved.board);
+  } else {
+    loadLevel({ skipStorySave: true });
+    Object.assign(player, saved.playerStats);
+  }
+  resetMovement();
+  storyHint = 'PARTITA RIPRESA'; storyHintTicks = 120;
   canvas.style.borderColor = currentBoss.primary;
-  saveStoryProgress(); state = 'ERA_INTRO';
+  state = !saved.board || saved.board.state === 'ERA_INTRO' ? 'ERA_INTRO' : 'playing';
 }
 
-function saveStoryAndExit() {
-  saveStoryProgress(); bombs = []; explosions = []; powerups = []; enemies = [];
+async function saveStoryAndExit() {
+  if (storyNavigationPending || !(await saveBeforeLeavingStory())) return;
+  bombs = []; explosions = []; powerups = []; enemies = [];
   modeMenuIndex = 0; state = 'MODE_SELECT';
 }
 
@@ -209,9 +460,9 @@ const VS_SLOTS = [
 ];
 
 const VS_ROUNDS_OPTIONS = [
-  { label: 'BEST OF 3', target: 2 },
-  { label: 'BEST OF 5', target: 3 },
-  { label: 'BEST OF 10', target: 6 }
+  { label: '2 VITTORIE', target: 2 },
+  { label: '3 VITTORIE', target: 3 },
+  { label: '6 VITTORIE', target: 6 }
 ];
 let vsRoundsIndex = 0;
 let vsScores = {};
@@ -219,42 +470,47 @@ let vsCurrentRound = 1;
 
 const VS_MENU_STATES = ['MODE_SELECT', 'VS_MENU', 'VS_JOIN', 'VS_LOBBY', 'VS_WINNER'];
 let gameMode = 'story', modeMenuIndex = 0, vsMenuIndex = 0, vsCharacterIndex = 0;
-let vsRoomCode = '', vsChannel = null;
-let vsClientId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-let vsHostId = null, vsIsHost = false, vsPlayers = {}, vsLocalSlot = null, vsWinnerId = null;
+let vsRoomCode = '', vsSocket = null, vsClientId = null, vsLastSequence = 0;
+let vsIsHost = false, vsPlayers = {}, vsLocalSlot = null, vsWinnerId = null;
 let vsStatusMessage = '', vsLastMoveBroadcast = 0, vsJoinTimeout = null;
-
-function generateRoomCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(4));
-  return Array.from(bytes, value => chars[value % chars.length]).join('');
-}
+let vsRoundTimer = null, vsRoundFinished = false;
+const vsExplodedBombIds = new Set();
 
 function getArcadeUsername() {
-  try {
-    return JSON.parse(localStorage.getItem('arcade_current_user'))?.username || `PLAYER-${vsClientId.slice(0, 4)}`;
-  } catch (_) { return `PLAYER-${vsClientId.slice(0, 4)}`; }
+  return ArcadeApi.getUser()?.username || '';
 }
 
 function getVSCharacterKey() { return charList[vsCharacterIndex] || 'LAURA'; }
 
-function showVSRoomInput(show) {
-  vsRoomInput.style.display = show ? 'block' : 'none';
-  if (show) { vsRoomInput.value = vsRoomCode; requestAnimationFrame(() => vsRoomInput.focus()); }
-  else { vsRoomInput.blur(); }
+function setVSStatus(message) {
+  vsStatusMessage = message;
+  vsStatus.textContent = message;
+  vsJoinFeedback.textContent = message;
 }
 
-async function leaveVSRoom() {
+function showVSRoomInput(show, focus = show) {
+  vsJoinForm.hidden = !show;
+  btnVSJoin.disabled = false;
+  if (show) {
+    vsRoomInput.value = vsRoomCode;
+    if (focus) vsRoomInput.focus();
+  } else vsRoomInput.blur();
+}
+
+function leaveVSRoom() {
   clearTimeout(vsJoinTimeout); vsJoinTimeout = null; showVSRoomInput(false);
-  if (vsChannel && supabaseClient) await supabaseClient.removeChannel(vsChannel);
-  vsChannel = null; vsRoomCode = ''; vsHostId = null; vsIsHost = false;
-  vsPlayers = {}; vsLocalSlot = null; vsWinnerId = null; vsStatusMessage = '';
-  vsScores = {}; vsCurrentRound = 1;
+  clearTimeout(vsRoundTimer); vsRoundTimer = null; vsRoundFinished = false;
+  const socket = vsSocket;
+  vsSocket = null; vsRoomCode = ''; vsClientId = null; vsIsHost = false;
+  vsPlayers = {}; vsLocalSlot = null; vsWinnerId = null; setVSStatus('');
+  vsScores = {}; vsCurrentRound = 1; vsLastSequence = 0;
+  socket?.close();
 }
 
-function sendVSEvent(event, payload) {
-  if (!vsChannel) return Promise.resolve('no-channel');
-  return vsChannel.send({ type: 'broadcast', event, payload: { ...payload, senderId: vsClientId } });
+function sendVSEvent(event, payload = {}) {
+  if (vsSocket?.readyState !== WebSocket.OPEN) return;
+  if (event === 'player_move' && vsSocket.bufferedAmount > 8192) return;
+  vsSocket.send(JSON.stringify({ type: 'event', event, round: vsCurrentRound, payload }));
 }
 
 function makeVSPlayer(id, slotIndex, character, username) {
@@ -266,11 +522,6 @@ function makeVSPlayer(id, slotIndex, character, username) {
   };
 }
 
-function nextAvailableVSSlot() {
-  const occupied = new Set(Object.values(vsPlayers).map(i => i.slotIndex));
-  return VS_SLOTS.findIndex((_, index) => !occupied.has(index));
-}
-
 function syncVSLocalPlayerFromRoster() {
   const local = vsPlayers[vsClientId]; if (!local) return;
   vsLocalSlot = local.slotIndex;
@@ -280,94 +531,120 @@ function syncVSLocalPlayerFromRoster() {
   player.facingLeft = local.facingLeft; player.invTimer = 90;
 }
 
-function assignVSPlayer(request) {
-  if (!vsIsHost || vsPlayers[request.senderId]) return;
-  const slotIndex = nextAvailableVSSlot();
-  if (slotIndex < 0) { sendVSEvent('room_full', { targetId: request.senderId }); return; }
-  vsPlayers[request.senderId] = makeVSPlayer(
-    request.senderId, slotIndex, request.character === 'GUIDO' ? 'GUIDO' : 'LAURA',
-    String(request.username || 'PLAYER').slice(0, 12)
-  );
-  sendVSEvent('lobby_sync', { targetId: request.senderId, hostId: vsHostId, players: vsPlayers, vsRoundsIndex });
-  sendVSEvent('roster_update', { hostId: vsHostId, players: vsPlayers, vsRoundsIndex });
+function applyVSRoster(players) {
+  vsPlayers = Object.fromEntries(players.map(({ id, slotIndex, character, username, ready }) => [
+    id, { ...makeVSPlayer(id, slotIndex, character, username), ready }
+  ]));
 }
 
 function handleVSEvent(event, payload) {
-  if (!payload || payload.senderId === vsClientId) return;
-  if (event === 'join_request') assignVSPlayer(payload);
-  else if (event === 'room_full' && payload.targetId === vsClientId) {
-    vsStatusMessage = 'STANZA PIENA'; leaveVSRoom(); state = 'VS_JOIN'; showVSRoomInput(true);
-  } else if (event === 'lobby_sync' && payload.targetId === vsClientId) {
-    clearTimeout(vsJoinTimeout); vsHostId = payload.hostId; vsPlayers = payload.players || {};
-    if (payload.vsRoundsIndex !== undefined) vsRoundsIndex = payload.vsRoundsIndex;
-    syncVSLocalPlayerFromRoster(); state = 'VS_LOBBY'; vsStatusMessage = 'CONNESSO';
-  } else if (event === 'roster_update') {
-    vsHostId = payload.hostId; vsPlayers = payload.players || vsPlayers;
-    if (payload.vsRoundsIndex !== undefined) vsRoundsIndex = payload.vsRoundsIndex;
-    syncVSLocalPlayerFromRoster();
-  } else if (event === 'player_ready') {
-    const remote = vsPlayers[payload.senderId];
-    if (remote) {
-      remote.character = payload.character === 'GUIDO' ? 'GUIDO' : 'LAURA'; remote.ready = !!payload.ready;
-      if (vsIsHost) sendVSEvent('roster_update', { hostId: vsHostId, players: vsPlayers, vsRoundsIndex });
-    }
-  } else if (event === 'game_start') applyVSGameStart(payload);
-  else if (event === 'player_move' && state === 'VS_PLAYING') {
+  if (!payload) return;
+  if (event === 'game_start') {
+    if (state === 'VS_LOBBY' || (state === 'VS_PLAYING' && payload.round > vsCurrentRound)) applyVSGameStart(payload);
+    return;
+  }
+  if (payload.senderId === vsClientId || payload.round !== vsCurrentRound || state !== 'VS_PLAYING') return;
+  if (event === 'player_move') {
     const remote = vsPlayers[payload.senderId];
     if (remote?.alive) { remote.x = Number(payload.x); remote.y = Number(payload.y); remote.facingLeft = !!payload.facingLeft; remote.moving = !!payload.moving; }
-  } else if (event === 'place_bomb' && state === 'VS_PLAYING') addVSBomb(payload);
-  else if (event === 'bomb_explode' && state === 'VS_PLAYING') explodeVSBomb(payload.bombId, payload.cells);
-  else if (event === 'player_hit') eliminateVSPlayer(payload.playerId, payload.attackerId);
+  } else if (event === 'bomb_request') acceptVSBombRequest(payload);
+  else if (event === 'place_bomb') applyVSBombPlacement(payload);
+  else if (event === 'bomb_explode') explodeVSBomb(payload);
+  else if (event === 'powerup_taken') applyVSPowerup(payload);
+  else if (event === 'player_hit' && payload.senderId === payload.playerId) eliminateVSPlayer(payload.playerId);
   else if (event === 'round_over') handleVSRoundOver(payload);
-  else if (event === 'winner') finishVSGame(payload.winnerId || null);
+  else if (event === 'winner') finishVSGame(payload.winnerId || null, payload.vsScores);
 }
 
-async function connectVSRoom(code, host) {
-  if (!supabaseClient) { vsStatusMessage = 'SUPABASE NON DISPONIBILE'; return; }
-  await leaveVSRoom();
-  vsRoomCode = code.toUpperCase(); vsIsHost = host; vsHostId = host ? vsClientId : null;
-  vsChannel = supabaseClient.channel(`room_${vsRoomCode}`, { config: { broadcast: { self: false }, presence: { key: vsClientId } } });
+function connectVSRoom(code, host) {
+  leaveVSRoom();
+  vsRoomCode = code;
+  if (!host) {
+    showVSRoomInput(true, false);
+    btnVSJoin.disabled = true;
+  }
+  setVSStatus('Connessione…');
+  function fail(message, retryJoin = false) {
+    leaveVSRoom();
+    state = retryJoin ? 'VS_JOIN' : 'VS_MENU';
+    setVSStatus(message);
+    if (retryJoin) { vsRoomCode = code; showVSRoomInput(true); }
+  }
 
-  ['join_request', 'room_full', 'lobby_sync', 'roster_update', 'player_ready', 'game_start', 'player_move', 'place_bomb', 'bomb_explode', 'player_hit', 'round_over', 'winner']
-    .forEach(ev => vsChannel.on('broadcast', { event: ev }, ({ payload }) => handleVSEvent(ev, payload)));
-
-  vsChannel.on('presence', { event: 'leave' }, ({ leftPresences }) => {
-    leftPresences.forEach(presence => {
-      if (presence.clientId && vsPlayers[presence.clientId]) {
-        vsPlayers[presence.clientId].alive = false;
-        if (state === 'VS_PLAYING') checkVSWinner();
-      }
-    });
+  let socket;
+  try {
+    const url = new URL(location.origin);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.pathname = document.querySelector('meta[name="arcade-ws-path"]')?.content || '/arcade-ws';
+    socket = new WebSocket(url);
+  } catch (_) {
+    fail('Connessione non disponibile.', !host);
+    return;
+  }
+  vsSocket = socket;
+  const disconnect = () => {
+    if (vsSocket !== socket) return;
+    if (state === 'VS_WINNER') { vsSocket = null; return; }
+    fail('Connessione interrotta. Riprova.', !host && !vsClientId);
+  };
+  vsJoinTimeout = setTimeout(disconnect, 8000);
+  socket.addEventListener('open', () => {
+    if (vsSocket !== socket) return;
+    socket.send(JSON.stringify({
+      type: host ? 'create' : 'join', code, roundsIndex: vsRoundsIndex,
+      username: getArcadeUsername(), character: getVSCharacterKey()
+    }));
   });
-
-  vsChannel.subscribe(async status => {
-    if (status !== 'SUBSCRIBED') return;
-    await vsChannel.track({ clientId: vsClientId, username: getArcadeUsername() });
-    if (host) {
-      vsPlayers = { [vsClientId]: makeVSPlayer(vsClientId, 0, getVSCharacterKey(), getArcadeUsername()) };
-      vsLocalSlot = 0; state = 'VS_LOBBY'; vsStatusMessage = 'STANZA CREATA';
-    } else {
-      vsStatusMessage = 'CONNESSIONE...';
-      let attempts = 0;
-      const requestJoin = () => {
-        if (vsPlayers[vsClientId] || attempts >= 5) {
-          if (!vsPlayers[vsClientId]) vsStatusMessage = 'STANZA NON TROVATA';
-          return;
-        }
-        attempts++;
-        sendVSEvent('join_request', { character: getVSCharacterKey(), username: getArcadeUsername() });
-        vsJoinTimeout = setTimeout(requestJoin, 1000);
+  socket.addEventListener('close', disconnect);
+  socket.addEventListener('message', ({ data }) => {
+    if (vsSocket !== socket) return;
+    const { type, sequence, ...message } = JSON.parse(data);
+    if (sequence !== undefined) {
+      if (sequence <= vsLastSequence) return;
+      vsLastSequence = sequence;
+    }
+    if (type === 'joined') {
+      vsClientId = message.id; vsRoomCode = message.code;
+      vsIsHost = vsClientId === message.hostId;
+    } else if (type === 'room') {
+      const { players, roundsIndex } = message.room;
+      const entering = state !== 'VS_LOBBY';
+      clearTimeout(vsJoinTimeout); vsJoinTimeout = null;
+      applyVSRoster(players); vsRoundsIndex = roundsIndex;
+      syncVSLocalPlayerFromRoster();
+      showVSRoomInput(false); state = 'VS_LOBBY';
+      if (entering) setVSStatus(host ? `Stanza creata. Codice: ${vsRoomCode}` : 'Connesso.');
+    } else if (type === 'event') {
+      handleVSEvent(message.event, message.payload);
+    } else if (type === 'left') {
+      removeVSPlayer(message.playerId);
+    } else if (type === 'closed') {
+      if (state !== 'VS_WINNER') fail('Chi ospitava è uscito.');
+    } else if (type === 'error') {
+      const statuses = {
+        room_not_found: 'Stanza non trovata.',
+        room_full: 'Stanza piena.',
+        in_progress: 'PARTITA GIÀ IN CORSO',
+        start_not_ready: 'Aspetta che tutti siano pronti.'
       };
-      requestJoin();
+      if (vsClientId) setVSStatus(statuses[message.code] || 'Connessione non disponibile.');
+      else fail(statuses[message.code] || 'Connessione non disponibile.', !host);
     }
   });
 }
 
-function createVSRoom() { connectVSRoom(generateRoomCode(), true); }
+function removeVSPlayer(clientId) {
+  if (!vsPlayers[clientId] || clientId === vsClientId) return;
+  delete vsPlayers[clientId];
+  if (state === 'VS_PLAYING') checkVSWinner();
+}
+
+function createVSRoom() { connectVSRoom('', true); }
 function joinVSRoom() {
+  if (btnVSJoin.disabled) return;
   const code = vsRoomInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (code.length !== 4) { vsStatusMessage = 'INSERISCI 4 CARATTERI'; return; }
-  showVSRoomInput(false); connectVSRoom(code, false);
+  if (code.length !== 4) { setVSStatus('Inserisci 4 caratteri.'); return; }
+  connectVSRoom(code, false);
 }
 
 function toggleVSReady() {
@@ -375,10 +652,22 @@ function toggleVSReady() {
   local.character = getVSCharacterKey(); local.ready = !local.ready;
   syncVSLocalPlayerFromRoster();
   sendVSEvent('player_ready', { character: local.character, ready: local.ready });
-  if (vsIsHost) sendVSEvent('roster_update', { hostId: vsHostId, players: vsPlayers, vsRoundsIndex });
 }
 
-function generateVSMap() {
+function changeVSCharacter(index) {
+  if (index === vsCharacterIndex) return;
+  const local = vsPlayers[vsClientId];
+  if (!local) return;
+  vsCharacterIndex = index;
+  local.character = getVSCharacterKey(); local.ready = false;
+  sendVSEvent('player_ready', { character: local.character, ready: false });
+}
+
+function generateVSMap(seed) {
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  }
   const nextMap = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
   const nextBlocks = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
   const isVSSafe = (r, c) => ((r <= 2 && c <= 2) || (r <= 2 && c >= COLS - 3) || (r >= ROWS - 3 && c <= 2) || (r >= ROWS - 3 && c >= COLS - 3));
@@ -389,8 +678,8 @@ function generateVSMap() {
         nextMap[r][c] = 1;
       } else if (isVSSafe(r, c)) {
         nextMap[r][c] = 0;
-      } else if (Math.random() < 0.55) {
-        const type = FILE_BLOCK_TYPES[Math.floor(Math.random() * FILE_BLOCK_TYPES.length)];
+      } else if (random() < 0.55) {
+        const type = FILE_BLOCK_TYPES[Math.floor(random() * FILE_BLOCK_TYPES.length)];
         nextMap[r][c] = 2;
         // In multiplayer tutti i blocchi esplodono con 1 colpo
         nextBlocks[r][c] = { ...type, hp: 1, currentHp: 1 };
@@ -401,58 +690,66 @@ function generateVSMap() {
 }
 
 function startVSMatch() {
-  if (!vsIsHost) return;
+  if (!vsIsHost || state !== 'VS_LOBBY') return;
   const roster = Object.values(vsPlayers);
   if (roster.length < 2 || roster.some(item => !item.ready)) {
-    vsStatusMessage = roster.length < 2 ? 'SERVONO ALMENO 2 GIOCATORI' : 'TUTTI DEVONO ESSERE PRONTI';
+    setVSStatus(roster.length < 2 ? 'Servono almeno 2 giocatori.' : 'Aspetta che tutti siano pronti.');
     return;
   }
-  vsScores = {};
-  roster.forEach(p => vsScores[p.id] = 0);
-  vsCurrentRound = 1;
-  const layout = generateVSMap();
-  sendVSEvent('game_start', { players: vsPlayers, vsRoundsIndex, vsCurrentRound: 1, vsScores, ...layout });
-  applyVSGameStart({ players: vsPlayers, vsRoundsIndex, vsCurrentRound: 1, vsScores, ...layout });
+  sendVSEvent('game_start');
 }
 
 function startNextVSRound() {
-  if (!vsIsHost) return;
-  vsCurrentRound++;
-  const layout = generateVSMap();
-  sendVSEvent('game_start', { players: vsPlayers, vsRoundsIndex, vsCurrentRound, vsScores, ...layout });
-  applyVSGameStart({ players: vsPlayers, vsRoundsIndex, vsCurrentRound, vsScores, ...layout });
+  if (!vsIsHost || state !== 'VS_PLAYING' || !vsRoundFinished) return;
+  if (Object.keys(vsPlayers).length < 2) {
+    endVSMatch(Object.keys(vsPlayers)[0] || null);
+    return;
+  }
+  sendVSEvent('game_start');
 }
 
-function applyVSGameStart(payload) {
-  gameMode = 'vs'; vsPlayers = payload.players || vsPlayers;
-  if (payload.vsRoundsIndex !== undefined) vsRoundsIndex = payload.vsRoundsIndex;
-  if (payload.vsCurrentRound !== undefined) vsCurrentRound = payload.vsCurrentRound;
-  if (payload.vsScores) vsScores = payload.vsScores;
-  map = payload.map; blockData = payload.blockData;
+function applyVSGameStart({ players, roundsIndex, round, vsScores: scores, seed }) {
+  clearTimeout(vsRoundTimer); vsRoundTimer = null; vsRoundFinished = false; setVSStatus('');
+  gameMode = 'vs'; vsRoundsIndex = roundsIndex; vsCurrentRound = round; vsScores = scores;
+  ({ map, blockData } = generateVSMap(seed));
   bombs = []; explosions = []; powerups = []; enemies = []; vsWinnerId = null;
+  vsExplodedBombIds.clear();
 
+  applyVSRoster(players);
   Object.values(vsPlayers).forEach(p => {
-    const slot = VS_SLOTS[p.slotIndex];
-    p.alive = true; p.moving = false;
-    p.x = slot.gx * CELL_SIZE + CELL_SIZE / 2;
-    p.y = slot.gy * CELL_SIZE + CELL_SIZE / 2;
+    const character = CHARACTERS[p.character] || CHARACTERS.LAURA;
+    p.maxBombs = character.baseBombs; p.bombRange = character.baseRange;
   });
   syncVSLocalPlayerFromRoster(); state = 'VS_PLAYING';
 }
 
-function addVSBomb(data) {
-  if (!data?.bombId || bombs.some(i => i.id === data.bombId)) return;
-  bombs.push({ id: data.bombId, ownerId: data.senderId, gx: data.gx, gy: data.gy, timer: 130, range: data.range, exploded: false });
+function applyVSBombPlacement({ bombId, ownerId, gx, gy, range }) {
+  if (vsRoundFinished || !bombId || vsExplodedBombIds.has(bombId) || bombs.some(bomb => bomb.id === bombId)) return;
+  bombs.push({ id: bombId, ownerId, gx, gy, timer: 130, range, exploded: false });
+  if (ownerId === vsClientId) playSound('bomb');
+}
+
+function acceptVSBombRequest({ bombId, senderId, gx, gy }) {
+  const owner = vsPlayers[senderId];
+  if (!vsIsHost || vsRoundFinished || !owner?.alive || !bombId || vsExplodedBombIds.has(bombId) ||
+      !Number.isInteger(gx) || !Number.isInteger(gy) || map[gy]?.[gx] !== 0) return;
+  const active = bombs.filter(bomb => !bomb.exploded);
+  if (active.some(bomb => bomb.id === bombId || (bomb.gx === gx && bomb.gy === gy)) ||
+      active.filter(bomb => bomb.ownerId === senderId).length >= owner.maxBombs) return;
+  const placement = { bombId, ownerId: senderId, gx, gy, range: owner.bombRange };
+  applyVSBombPlacement(placement);
+  sendVSEvent('place_bomb', placement);
 }
 
 function placeVSBomb() {
-  const local = vsPlayers[vsClientId]; if (state !== 'VS_PLAYING' || !local?.alive) return;
+  const local = vsPlayers[vsClientId]; if (state !== 'VS_PLAYING' || vsRoundFinished || !local?.alive) return;
   const gx = Math.floor(player.x / CELL_SIZE), gy = Math.floor(player.y / CELL_SIZE);
   const owned = bombs.filter(b => b.ownerId === vsClientId && !b.exploded).length;
   if (owned >= player.maxBombs || bombs.some(b => b.gx === gx && b.gy === gy && !b.exploded)) return;
   const bombId = `${vsClientId}-${Date.now()}-${Math.random()}`;
-  const payload = { bombId, gx, gy, range: player.bombRange, senderId: vsClientId };
-  addVSBomb(payload); sendVSEvent('place_bomb', payload); playSound('bomb');
+  const request = { bombId, gx, gy };
+  if (vsIsHost) acceptVSBombRequest({ ...request, senderId: vsClientId });
+  else sendVSEvent('bomb_request', request);
 }
 
 function computeVSExplosionCells(bomb) {
@@ -469,34 +766,36 @@ function computeVSExplosionCells(bomb) {
   return cells;
 }
 
-function explodeVSBomb(bombId, suppliedCells) {
+function rollVSBombDrops(cells) {
+  return cells.flatMap(({ gx, gy }) => {
+    const block = blockData[gy]?.[gx];
+    if (!block || Math.random() >= block.dropChance) return [];
+    const roll = Math.random();
+    const type = roll < 0.35 ? 'BOMB_UP' : roll < 0.7 ? 'FIRE_UP' : 'SPEED_UP';
+    return [{ gx, gy, type }];
+  });
+}
+
+function explodeVSBomb({ bombId, ownerId, cells, drops = [] }) {
+  if (vsRoundFinished || !bombId || vsExplodedBombIds.has(bombId) || !Array.isArray(cells)) return;
+  vsExplodedBombIds.add(bombId);
   const bomb = bombs.find(i => i.id === bombId);
-  if (!bomb || bomb.exploded) return;
-  bomb.exploded = true;
-  const cells = suppliedCells || computeVSExplosionCells(bomb);
+  if (bomb) bomb.exploded = true;
   cells.forEach(c => {
     if (map[c.gy]?.[c.gx] === 2) {
-      const blk = blockData[c.gy]?.[c.gx];
       map[c.gy][c.gx] = 0; blockData[c.gy][c.gx] = null;
-      // Generazione powerup in Multiplayer (senza Cuore/COMMAND_Z)
-      if (blk && Math.random() < blk.dropChance) {
-        const types = ['BOMB_UP', 'FIRE_UP', 'SPEED_UP', 'COFFEE'];
-        const weights = [0.30, 0.30, 0.25, 0.15];
-        let rand = Math.random(), sum = 0, picked = types[0];
-        for (let t = 0; t < types.length; t++) { sum += weights[t]; if (rand < sum) { picked = types[t]; break; } }
-        powerups.push({ gx: c.gx, gy: c.gy, type: picked });
-      }
     }
   });
-  explosions.push({ cells, timer: 20, ownerId: bomb.ownerId });
+  powerups.push(...drops);
+  explosions.push({ cells, timer: 20, ownerId });
   playSound('explode'); triggerShake(8, 4);
 
   const local = vsPlayers[vsClientId];
   if (local?.alive && player.invTimer <= 0) {
     const pgx = Math.floor(player.x / CELL_SIZE), pgy = Math.floor(player.y / CELL_SIZE);
     if (cells.some(c => c.gx === pgx && c.gy === pgy)) {
-      sendVSEvent('player_hit', { playerId: vsClientId, attackerId: bomb.ownerId });
-      eliminateVSPlayer(vsClientId, bomb.ownerId);
+      sendVSEvent('player_hit', { playerId: vsClientId, attackerId: ownerId });
+      eliminateVSPlayer(vsClientId);
     }
   }
 }
@@ -509,30 +808,52 @@ function eliminateVSPlayer(playerId) {
 }
 
 function checkVSWinner() {
-  const alive = Object.values(vsPlayers).filter(i => i.alive);
-  if (alive.length <= 1 && Object.keys(vsPlayers).length >= 2) {
-    const roundWinnerId = alive[0]?.id || null;
-    if (roundWinnerId) vsScores[roundWinnerId] = (vsScores[roundWinnerId] || 0) + 1;
-    const targetWins = VS_ROUNDS_OPTIONS[vsRoundsIndex].target;
+  if (!vsIsHost || state !== 'VS_PLAYING' || vsRoundFinished || vsRoundTimer !== null) return;
+  if (Object.values(vsPlayers).filter(player => player.alive).length > 1) return;
+  // Lascia arrivare i KO della stessa esplosione prima di assegnare il round.
+  vsRoundTimer = setTimeout(settleVSRound, 350);
+}
 
-    if (roundWinnerId && vsScores[roundWinnerId] >= targetWins) {
-      if (vsIsHost) sendVSEvent('winner', { winnerId: roundWinnerId, vsScores });
-      finishVSGame(roundWinnerId);
-    } else {
-      if (vsIsHost) {
-        sendVSEvent('round_over', { roundWinnerId, vsScores });
-        setTimeout(startNextVSRound, 2000);
-      }
-    }
+function settleVSRound() {
+  vsRoundTimer = null;
+  if (!vsIsHost || state !== 'VS_PLAYING' || vsRoundFinished) return;
+  const roster = Object.values(vsPlayers);
+  if (roster.length < 2) { endVSMatch(roster[0]?.id || null); return; }
+  const alive = roster.filter(player => player.alive);
+  if (alive.length > 1) return;
+  const roundWinnerId = alive[0]?.id || null;
+  if (roundWinnerId) {
+    vsScores[roundWinnerId] = (vsScores[roundWinnerId] || 0) + 1;
+    if (vsScores[roundWinnerId] >= VS_ROUNDS_OPTIONS[vsRoundsIndex].target) { endVSMatch(roundWinnerId); return; }
   }
+  const payload = { roundWinnerId, vsScores };
+  sendVSEvent('round_over', payload);
+  handleVSRoundOver(payload);
+  vsRoundTimer = setTimeout(startNextVSRound, 2000);
 }
 
 function handleVSRoundOver(payload) {
+  vsRoundFinished = true;
   if (payload.vsScores) vsScores = payload.vsScores;
+  setVSStatus(payload.roundWinnerId ? `Round: ${vsPlayers[payload.roundWinnerId]?.username || 'vittoria'}` : 'Round in pareggio.');
   playSound('powerup');
 }
 
-function finishVSGame(winnerId) { if (state === 'VS_WINNER') return; vsWinnerId = winnerId; state = 'VS_WINNER'; }
+function endVSMatch(winnerId) {
+  sendVSEvent('winner', { winnerId, vsScores });
+  finishVSGame(winnerId, vsScores);
+}
+
+function finishVSGame(winnerId, scores = vsScores) {
+  if (state === 'VS_WINNER') return;
+  clearTimeout(vsRoundTimer); vsRoundTimer = null; vsRoundFinished = true;
+  vsScores = scores; vsWinnerId = winnerId; state = 'VS_WINNER';
+  ArcadeGameShell.showEndActions({
+    retryLabel: 'TORNA AL MENU',
+    onRetry: () => { leaveVSRoom(); gameMode = 'story'; state = 'COVER'; },
+    onExit: exitGame
+  });
+}
 
 function updateVSPlayer() {
   const local = vsPlayers[vsClientId]; if (!local?.alive) return;
@@ -546,14 +867,17 @@ function updateVSPlayer() {
 }
 
 function updateVSGame() {
+  if (vsRoundFinished) return;
   updateVSPlayer();
   bombs.forEach(bomb => {
-    if (!bomb.exploded && bomb.ownerId === vsClientId) {
-      bomb.timer--;
-      if (bomb.timer <= 0) {
+    if (!bomb.exploded) {
+      bomb.timer = Math.max(0, bomb.timer - 1);
+      if (vsIsHost && bomb.timer === 0) {
         const cells = computeVSExplosionCells(bomb);
-        sendVSEvent('bomb_explode', { bombId: bomb.id, cells });
-        explodeVSBomb(bomb.id, cells);
+        const drops = rollVSBombDrops(cells);
+        const explosion = { bombId: bomb.id, ownerId: bomb.ownerId, cells, drops };
+        sendVSEvent('bomb_explode', explosion);
+        explodeVSBomb(explosion);
       }
     }
   });
@@ -561,42 +885,61 @@ function updateVSGame() {
   explosions.forEach(ex => ex.timer--);
   explosions = explosions.filter(ex => ex.timer > 0);
 
-  // Raccolta dei Powerup in Multiplayer per tutti i giocatori presenti
+  if (!vsIsHost) return;
   Object.values(vsPlayers).forEach(p => {
     if (!p.alive) return;
     const pgx = Math.floor(p.x / CELL_SIZE), pgy = Math.floor(p.y / CELL_SIZE);
     for (let i = powerups.length - 1; i >= 0; i--) {
       const pw = powerups[i];
       if (pw && pw.gx === pgx && pw.gy === pgy) {
-        if (p.id === vsClientId) {
-          playSound('powerup');
-          if (pw.type === 'BOMB_UP') player.maxBombs++;
-          else if (pw.type === 'FIRE_UP') player.bombRange++;
-          else if (pw.type === 'SPEED_UP') player.speed += 0.35;
-        }
-        powerups.splice(i, 1);
+        const pickup = { gx: pw.gx, gy: pw.gy, playerId: p.id };
+        sendVSEvent('powerup_taken', pickup);
+        applyVSPowerup(pickup);
       }
     }
   });
 }
 
-async function saveScore(finalScore) {
-  if (scoreSavedForCurrentGame) return;
-  scoreSavedForCurrentGame = true;
-  if (finalScore > hiScore) { hiScore = finalScore; localStorage.setItem('cyberRun_highScore', hiScore.toString()); }
-  if (finalScore <= 0) return;
-  let rawUser = localStorage.getItem('arcade_current_user');
-  if (!rawUser) return;
-  await ArcadeScoreManager.saveGameScore({ client: supabaseClient, currentUser: JSON.parse(rawUser), gameKey: 'cyberRun', score: finalScore });
+function applyVSPowerup({ gx, gy, playerId }) {
+  const index = powerups.findIndex(powerup => powerup.gx === gx && powerup.gy === gy);
+  if (index < 0) return;
+  const [picked] = powerups.splice(index, 1);
+  const receiver = vsPlayers[playerId];
+  if (!receiver) return;
+  if (picked.type === 'BOMB_UP') receiver.maxBombs++;
+  else if (picked.type === 'FIRE_UP') receiver.bombRange++;
+  if (playerId !== vsClientId) return;
+  playSound('powerup');
+  player.maxBombs = receiver.maxBombs; player.bombRange = receiver.bombRange;
+  if (picked.type === 'SPEED_UP') player.speed += 0.35;
 }
 
-async function exitGame(finalScore) {
-  try { await saveScore(finalScore); } catch (e) { console.warn("Errore salvataggio score:", e); }
-  finally { ArcadeGameShell.navigateToHub(); }
+function saveScore(finalScore, { countGame = true } = {}) {
+  if (storyScoreSubmission) return storyScoreSubmission;
+  if (finalScore <= 0) return storyScoreQueue;
+  hiScore = Math.max(hiScore, finalScore);
+  storyScoreSubmission = storyScoreQueue.then(() => ArcadeScoreManager.saveGameScore({
+    gameKey: 'cyberRun', score: finalScore, countGame
+  })).catch(error => console.warn('Salvataggio punti non riuscito:', error));
+  storyScoreQueue = storyScoreSubmission;
+  return storyScoreSubmission;
 }
 
-let state = 'COVER', score = 0, hiScore = parseInt(localStorage.getItem('cyberRun_highScore')) || 0;
+async function exitGame() {
+  if (gameMode === 'vs') await leaveVSRoom();
+  await ensureStoryReset();
+  await storyScoreQueue;
+  ArcadeGameShell.navigateToHub();
+}
+
+async function ensureStoryReset() {
+  await storySaveQueue;
+  if (storyResetPending && !(await deleteStorySave())) throw new Error('Impossibile chiudere il salvataggio della partita.');
+}
+
+let state = 'COVER', score = 0, hiScore = 0;
 let lives = 3, level = 1, currentEraIndex = 1, frame = 0, animTimer = 0;
+let storyHint = '', storyHintTicks = 0;
 let moveUp = false, moveDown = false, moveLeft = false, moveRight = false, joyActive = false;
 let shakeTime = 0, shakeMag = 0;
 
@@ -660,6 +1003,7 @@ function playSound(type) {
 
 let lastMenuAdvanceTime = 0;
 function advanceMenuState() {
+  if (storyNavigationPending) return;
   const now = Date.now(); if (now - lastMenuAdvanceTime < 250) return;
   lastMenuAdvanceTime = now; getAC();
   if (state === 'COVER') state = 'MODE_SELECT';
@@ -669,21 +1013,24 @@ function advanceMenuState() {
     else if (sel?.action === 'new') startNewStoryFlow();
     else if (sel?.action === 'vs') { gameMode = 'vs'; state = 'VS_MENU'; }
   } else if (state === 'VS_MENU') {
-    if (vsMenuIndex === 0) createVSRoom(); else { state = 'VS_JOIN'; showVSRoomInput(true); }
-  } else if (state === 'VS_JOIN') joinVSRoom();
-  else if (state === 'VS_LOBBY') {
-    if (vsIsHost && Object.values(vsPlayers).every(i => i.ready)) startVSMatch(); else toggleVSReady();
-  } else if (state === 'VS_WINNER') { leaveVSRoom(); gameMode = 'story'; state = 'COVER'; }
-  else if (state === 'STORY') state = 'RULES';
+    if (vsMenuIndex === 0) createVSRoom(); else { state = 'VS_JOIN'; setVSStatus(''); showVSRoomInput(true); }
+  } else if (state === 'VS_LOBBY') {
+    const roster = Object.values(vsPlayers);
+    if (vsIsHost && roster.length >= 2 && roster.every(i => i.ready)) startVSMatch();
+    else toggleVSReady();
+  } else if (state === 'STORY') state = 'RULES';
   else if (state === 'RULES') state = 'POWERUPS_INFO';
   else if (state === 'POWERUPS_INFO') state = 'CHAR_SELECT';
   else if (state === 'CHAR_SELECT') selectBoss(charList[charSelectIndex]);
   else if (state === 'ERA_INTRO') state = 'playing';
-  else if (state === 'gameover') state = 'CHAR_SELECT';
 }
 
 const keys = {};
 document.addEventListener('keydown', e => {
+  if (storyNavigationPending) return;
+  if ([settingsModal, rulesModal, perksModal].some(modal => modal.style.display === 'flex')) return;
+  if (e.target?.tagName === 'BUTTON' && (e.code === 'Enter' || e.code === 'Space')) return;
+  if (e.repeat && (e.code === 'KeyP' || e.code === 'Escape')) return;
   keys[e.code] = true; getAC();
   if (state === 'MODE_SELECT') {
     const opts = getModeMenuOptions();
@@ -694,34 +1041,39 @@ document.addEventListener('keydown', e => {
     if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) vsMenuIndex = 1 - vsMenuIndex;
     if (e.code === 'Space' || e.code === 'Enter') advanceMenuState();
   } else if (state === 'VS_JOIN') {
-    if (e.code === 'Enter') advanceMenuState();
-    if (e.code === 'Escape') { showVSRoomInput(false); state = 'VS_MENU'; }
+    if (e.code === 'Escape') { leaveVSRoom(); state = 'VS_MENU'; }
   } else if (state === 'VS_LOBBY') {
     if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) {
-      vsCharacterIndex = 1 - vsCharacterIndex;
-      const local = vsPlayers[vsClientId]; if (local) { local.character = getVSCharacterKey(); local.ready = false; }
+      changeVSCharacter(1 - vsCharacterIndex);
     }
     if (vsIsHost && ['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'].includes(e.code)) {
       vsRoundsIndex = (vsRoundsIndex + 1) % VS_ROUNDS_OPTIONS.length;
-      sendVSEvent('roster_update', { hostId: vsHostId, players: vsPlayers, vsRoundsIndex });
+      sendVSEvent('rounds', { index: vsRoundsIndex });
     }
     if (e.code === 'Space') toggleVSReady();
-    if (e.code === 'Enter' && vsIsHost) startVSMatch();
-  } else if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO', 'VS_WINNER'].includes(state)) {
+    if (e.code === 'Enter') { if (vsIsHost) startVSMatch(); else toggleVSReady(); }
+  } else if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO'].includes(state)) {
     if (e.code === 'Space' || e.code === 'Enter') advanceMenuState();
   } else if (state === 'CHAR_SELECT') {
-    if (e.code === 'ArrowLeft' || e.code === 'KeyA') charSelectIndex = (charSelectIndex - 1 + 2) % 2;
-    if (e.code === 'ArrowRight' || e.code === 'KeyD') charSelectIndex = (charSelectIndex + 1) % 2;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') changeStoryCharacter(-1);
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') changeStoryCharacter(1);
     if (e.code === 'Space' || e.code === 'Enter') advanceMenuState();
-  } else if ((state === 'ERA_INTRO' || state === 'gameover') && (e.code === 'Space' || e.code === 'Enter')) {
-    state = state === 'ERA_INTRO' ? 'playing' : 'CHAR_SELECT';
+  } else if (state === 'ERA_INTRO' && (e.code === 'Space' || e.code === 'Enter')) {
+    state = 'playing';
   } else if ((e.code === 'KeyP' || e.code === 'Escape') && (state === 'playing' || state === 'PAUSE')) {
+    saveStoryMessage = '';
+    if (state === 'playing') resetMovement();
     state = state === 'playing' ? 'PAUSE' : 'playing';
   } else if (state === 'PAUSE' && e.code === 'Enter') saveStoryAndExit();
+  else if (state === 'PAUSE' && e.code === 'KeyS') void saveFromPause();
   else if (state === 'playing' && (e.code === 'Space' || e.code === 'KeyZ')) placeBomb();
   else if (state === 'VS_PLAYING' && (e.code === 'Space' || e.code === 'KeyZ')) placeVSBomb();
 });
 document.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => {
+  resetMovement();
+  if (state === 'playing') state = 'PAUSE';
+});
 function keyPressed(code) { return !!keys[code]; }
 
 const joyZone = document.getElementById('joyZone');
@@ -752,9 +1104,9 @@ joyZone.addEventListener('pointercancel', resetJoy);
 
 function bindFireBtn(id) {
   const el = document.getElementById(id); if (!el) return;
-  el.addEventListener('pointerdown', e => {
-    if (e) e.preventDefault(); getAC();
-    if (['COVER', 'MODE_SELECT', 'VS_MENU', 'VS_LOBBY', 'VS_WINNER', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'ERA_INTRO'].includes(state)) advanceMenuState();
+  el.addEventListener('click', () => {
+    getAC();
+    if (['COVER', 'MODE_SELECT', 'VS_MENU', 'VS_LOBBY', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'ERA_INTRO'].includes(state)) advanceMenuState();
     else if (state === 'playing') placeBomb();
     else if (state === 'VS_PLAYING') placeVSBomb();
   });
@@ -771,8 +1123,11 @@ let storyBlocksWithoutDrop = 0;
 let player = { x: 1.5 * CELL_SIZE, y: 1.5 * CELL_SIZE, w: 12, h: 12, maxBombs: 1, bombRange: 1, speed: 2.1, isMoving: false, facingLeft: false, invTimer: 0 };
 
 function startGame() {
-  deleteStorySave(); scoreSavedForCurrentGame = false; score = 0; lives = 3; level = 1; currentEraIndex = 1; storyBlocksWithoutDrop = 0;
-  loadLevel(); state = 'ERA_INTRO';
+  storyScoreSubmission = null; score = 0; lives = 3; level = 1; currentEraIndex = 1; storyBlocksWithoutDrop = 0;
+  saveStoryMessage = ''; resetMovement();
+  loadLevel({ skipStorySave: true }); state = 'ERA_INTRO'; saveStoryProgress();
+  storyHint = 'PIAZZA UNA BOMBA E ALLONTANATI';
+  storyHintTicks = 260;
 }
 
 function loadLevel(options = {}) {
@@ -927,6 +1282,7 @@ function updatePlayer() {
   if (player.isMoving) animTimer++;
 
   if (player.invTimer > 0) player.invTimer--;
+  if (gameMode === 'vs') return;
   let pGx = Math.floor(player.x / CELL_SIZE), pGy = Math.floor(player.y / CELL_SIZE);
 
   for (let i = powerups.length - 1; i >= 0; i--) {
@@ -943,40 +1299,64 @@ function updatePlayer() {
   }
 }
 
+const GRID_DIRECTIONS = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+
+function enemyCanEnter(enemy, gx, gy) {
+  const size = enemy.isBoss ? 2 : 1;
+  for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) {
+    const tile = map[gy + dy]?.[gx + dx];
+    if (tile !== 0 && !(enemy.isBoss && enemy.era === 2 && tile === 2)) return false;
+  }
+  return enemy.isBoss || !bombs.some(bomb => bomb && !bomb.exploded && bomb.gx === gx && bomb.gy === gy);
+}
+
+function chooseEnemyDirection(enemy) {
+  const choices = GRID_DIRECTIONS.filter(({ x, y }) => enemyCanEnter(enemy, enemy.gx + x, enemy.gy + y));
+  if (!choices.length) return { x: 0, y: 0 };
+
+  if (enemy.isBoss && enemy.era >= 4 && Math.random() < 0.8) {
+    const distance = ({ x, y }) => Math.abs(player.x - (enemy.gx + x + 1) * CELL_SIZE) +
+      Math.abs(player.y - (enemy.gy + y + 1) * CELL_SIZE);
+    const closest = Math.min(...choices.map(distance));
+    const preferred = choices.filter(direction => distance(direction) === closest);
+    return preferred[Math.floor(Math.random() * preferred.length)];
+  }
+
+  const forward = choices.filter(({ x, y }) => x !== -enemy.dirX || y !== -enemy.dirY);
+  const candidates = forward.length ? forward : choices;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
 function updateEnemies() {
   enemies.forEach(e => {
-    if (e.hitTimer && e.hitTimer > 0) e.hitTimer--;
+    if (e.hitTimer > 0) e.hitTimer--;
     let moveSpeed = e.speed;
-    if (e.isBoss) {
-      if (e.era === 3) { e.burstTimer = (e.burstTimer || 0) + 1; if (e.burstTimer > 100) { moveSpeed *= 2.0; if (e.burstTimer > 130) e.burstTimer = 0; } }
-      else if (e.era >= 4 && Math.random() < 0.05) {
-        let pGx = Math.floor(player.x / CELL_SIZE), pGy = Math.floor(player.y / CELL_SIZE);
-        if (pGx > e.gx) e.dirX = 1; else if (pGx < e.gx) e.dirX = -1;
-        if (pGy > e.gy) e.dirY = 1; else if (pGy < e.gy) e.dirY = -1;
-      }
+    if (e.isBoss && e.era === 3) {
+      e.burstTimer = (e.burstTimer || 0) + 1;
+      if (e.burstTimer > 100) { moveSpeed *= 2; if (e.burstTimer > 130) e.burstTimer = 0; }
     }
-    let targetX = (e.gx + (e.isBoss ? 1 : 0.5)) * CELL_SIZE, targetY = (e.gy + (e.isBoss ? 1 : 0.5)) * CELL_SIZE;
-    if (Math.hypot(targetX - e.x, targetY - e.y) <= moveSpeed) {
+
+    const cellCenter = e.isBoss ? 1 : 0.5;
+    const targetX = (e.gx + cellCenter) * CELL_SIZE;
+    const targetY = (e.gy + cellCenter) * CELL_SIZE;
+    const distance = Math.hypot(targetX - e.x, targetY - e.y);
+    if (distance <= moveSpeed) {
       e.x = targetX; e.y = targetY;
-      let dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
-      let valid = dirs.filter(d => {
-        let ngx = e.gx + d.x, ngy = e.gy + d.y;
-        if (e.isBoss) {
-          for (let dr = 0; dr < 2; dr++) for (let dc = 0; dc < 2; dc++) {
-            let checkC = ngx + dc, checkR = ngy + dr;
-            if (checkC < 0 || checkC >= COLS || checkR < 0 || checkR >= ROWS || map[checkR][checkC] === 1) return false;
-            if (e.era === 2 && map[checkR][checkC] === 2) { map[checkR][checkC] = 0; blockData[checkR][checkC] = null; playSound('hit_block'); }
-            else if (map[checkR][checkC] !== 0) return false;
-          }
-          return true;
-        } else {
-          return ngx >= 0 && ngx < COLS && ngy >= 0 && ngy < ROWS && map[ngy][ngx] === 0 && !bombs.some(b => b && !b.exploded && b.gx === ngx && b.gy === ngy);
+      const direction = chooseEnemyDirection(e);
+      e.dirX = direction.x; e.dirY = direction.y;
+      e.gx += direction.x; e.gy += direction.y;
+      if (e.isBoss && e.era === 2) {
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+          if (map[e.gy + dy][e.gx + dx] !== 2) continue;
+          map[e.gy + dy][e.gx + dx] = 0;
+          blockData[e.gy + dy][e.gx + dx] = null;
+          playSound('hit_block');
         }
-      });
-      let fValid = valid.filter(d => !(d.x === -e.dirX && d.y === -e.dirY));
-      let chosen = fValid.length > 0 ? fValid[Math.floor(Math.random() * fValid.length)] : valid.length > 0 ? valid[Math.floor(Math.random() * valid.length)] : { x: 0, y: 0 };
-      e.dirX = chosen.x; e.dirY = chosen.y; e.gx += e.dirX; e.gy += e.dirY;
-    } else { e.x += e.dirX * moveSpeed; e.y += e.dirY * moveSpeed; }
+      }
+    } else {
+      e.x += (targetX - e.x) / distance * moveSpeed;
+      e.y += (targetY - e.y) / distance * moveSpeed;
+    }
 
     if (player.invTimer <= 0 && state === 'playing' && Math.hypot(player.x - e.x, player.y - e.y) < (e.isBoss ? CELL_SIZE + 4 : 12)) hitPlayer();
   });
@@ -998,7 +1378,6 @@ function updateBombsAndExplosions() {
           if (e.hp > 0) { playSound('hit_block'); triggerShake(e.isBoss ? 12 : 6, e.isBoss ? 6 : 3); }
           else {
             score += Math.floor((e.isBoss ? 2500 * e.era : e.maxHp > 1 ? 350 : 200) * currentBoss.scoreMult);
-            if (e.isBoss) { powerups.push({ gx: cell.gx, gy: cell.gy, type: 'COMMAND_Z' }); powerups.push({ gx: Math.max(1, cell.gx - 1), gy: cell.gy, type: 'FIRE_UP' }); }
             enemies.splice(eIdx, 1);
           }
         }
@@ -1009,25 +1388,49 @@ function updateBombsAndExplosions() {
   }
 
   if (enemies.length === 0 && state === 'playing') {
-    let prevEra = currentEraIndex; score += Math.floor(1000 * level * currentBoss.scoreMult); level++;
-    if (level > 50) { deleteStorySave(); state = 'gameover'; saveScore(score); ArcadeGameShell.showEndActions({ onRetry: () => { state = 'CHAR_SELECT'; }, onExit: () => exitGame(score) }); }
-    else {
-      let nextEra = Math.min(5, Math.floor((level - 1) / 10) + 1);
-      loadLevel(); state = (nextEra !== prevEra || level % 10 === 0) ? 'ERA_INTRO' : 'playing';
-      playSound('powerup');
+    score += Math.floor(1000 * level * currentBoss.scoreMult);
+    if (level === 50) { finishStory('VICTORY'); return; }
+    const bossCleared = level % 10 === 0;
+    const extraLife = bossCleared && lives < 5;
+    const previousEra = currentEraIndex;
+    if (extraLife) lives++;
+    level++;
+    loadLevel({ skipStorySave: true });
+    if (bossCleared) {
+      player.bombRange++;
+      storyHint = extraLife ? '+1 VITA · +1 RAGGIO' : '+1 RAGGIO';
+      storyHintTicks = 180;
+    } else if (level === 3) {
+      storyHint = 'I CORAZZATI RICHIEDONO 2 COLPI';
+      storyHintTicks = 230;
     }
+    state = level % 10 === 0 || currentEraIndex !== previousEra ? 'ERA_INTRO' : 'playing';
+    saveStoryProgress();
+    playSound('powerup');
   }
+}
+
+function finishStory(endState) {
+  void deleteStorySave();
+  state = endState;
+  saveScore(score);
+  ArcadeGameShell.showEndActions({ onRetry: async () => {
+    await ensureStoryReset();
+    state = 'CHAR_SELECT';
+  }, onExit: exitGame });
 }
 
 function hitPlayer() {
   if (state !== 'playing' || player.invTimer > 0) return;
   lives--; player.invTimer = 120; triggerShake(15, 8); playSound('fail');
-  if (lives <= 0) { deleteStorySave(); state = 'gameover'; saveScore(score); ArcadeGameShell.showEndActions({ onRetry: () => { state = 'CHAR_SELECT'; }, onExit: () => exitGame(score) }); }
+  if (lives <= 0) finishStory('gameover');
   else { player.x = 1.5 * CELL_SIZE; player.y = 1.5 * CELL_SIZE; }
 }
 
-function drawGameWorld() {
-  ctx.strokeStyle = '#0d0d22'; ctx.lineWidth = 1;
+function drawGameWorld(showStoryPlayer = true) {
+  ctx.fillStyle = '#111f28';
+  ctx.fillRect(0, HUD_HEIGHT, CANVAS_W, CANVAS_H - HUD_HEIGHT);
+  ctx.strokeStyle = '#29424b'; ctx.lineWidth = 1;
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) ctx.strokeRect(c * CELL_SIZE, r * CELL_SIZE + HUD_HEIGHT, CELL_SIZE, CELL_SIZE);
   powerups.forEach(drawSinglePowerup);
   explosions.forEach(ex => ex?.cells?.forEach(drawSingleExplosionCell));
@@ -1035,17 +1438,17 @@ function drawGameWorld() {
     for (let c = 0; c < COLS; c++) if (map[r][c] !== 0) drawSingleBlock(r, c);
     bombs.forEach(b => { if (b && !b.exploded && b.gy === r) drawSingleBomb(b); });
     enemies.forEach(e => { if (e && Math.floor(e.y / CELL_SIZE) === r) drawSingleEnemy(e); });
-    if (Math.floor(player.y / CELL_SIZE) === r) drawSinglePlayer();
+    if (showStoryPlayer && Math.floor(player.y / CELL_SIZE) === r) drawSinglePlayer();
   }
 }
 
 function drawSingleBlock(r, c) {
   let x = c * CELL_SIZE, y = r * CELL_SIZE + HUD_HEIGHT;
   if (map[r][c] === 1) {
-    ctx.fillStyle = '#080820'; ctx.fillRect(x, y, CELL_SIZE, CELL_SIZE);
-    ctx.strokeStyle = currentBoss?.wallCol || '#00aaff'; ctx.lineWidth = 1.5;
+    ctx.fillStyle = '#203640'; ctx.fillRect(x, y, CELL_SIZE, CELL_SIZE);
+    ctx.strokeStyle = '#496773'; ctx.lineWidth = 1;
     ctx.strokeRect(x + 1, y + 1, CELL_SIZE - 2, CELL_SIZE - 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'; ctx.fillRect(x + 2, y + 2, CELL_SIZE - 4, 3);
+    ctx.fillStyle = '#8faeae60'; ctx.fillRect(x + 3, y + 3, CELL_SIZE - 6, 2);
   } else if (map[r][c] === 2) {
     let blk = blockData[r][c];
     if (blk) {
@@ -1109,6 +1512,36 @@ function drawSinglePlayer() {
   ctx.restore();
 }
 
+function drawArmorMarker(x, y, size) {
+  const edge = size / 2 + 1;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x - edge, y - edge, edge * 2, edge * 2, 4);
+  ctx.strokeStyle = '#080814';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffea00';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  const shieldX = x + edge - 4;
+  const shieldY = y + edge - 4;
+  ctx.beginPath();
+  ctx.moveTo(shieldX - 5, shieldY - 5);
+  ctx.lineTo(shieldX + 5, shieldY - 5);
+  ctx.lineTo(shieldX + 4, shieldY + 1);
+  ctx.lineTo(shieldX, shieldY + 5);
+  ctx.lineTo(shieldX - 4, shieldY + 1);
+  ctx.closePath();
+  ctx.fillStyle = '#ffea00';
+  ctx.fill();
+  ctx.strokeStyle = '#080814';
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawSingleEnemy(e) {
   if (!e) return;
   let ex = e.x, ey = e.y + HUD_HEIGHT, eraData = ERAS_INFO[e.era - 1];
@@ -1127,23 +1560,21 @@ function drawSingleEnemy(e) {
     ctx.fillStyle = '#ff0055'; ctx.fillRect(ex - 22, ey - bossSize / 2 - 8, 44 * (e.hp / e.maxHp), 5);
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 0.5; ctx.strokeRect(ex - 22, ey - bossSize / 2 - 8, 44, 5);
   } else {
-    let r = 11, mImg = ASSETS.MOSTRI[e.era];
+    const armored = e.maxHp > 1;
+    const r = 11, mImg = ASSETS.MOSTRI[e.era];
     if (mImg?.complete && mImg.naturalWidth !== 0) {
-      if (e.maxHp > 1) ctx.filter = eraData.filterTough;
+      if (armored) ctx.filter = eraData.filterTough;
       ctx.drawImage(mImg, ex - r - 2, ey - r - 2, r * 2 + 4, r * 2 + 4);
       ctx.filter = 'none';
     } else {
-      ctx.beginPath(); ctx.fillStyle = (e.maxHp > 1) ? eraData.colTough : eraData.colBase;
+      ctx.beginPath(); ctx.fillStyle = armored ? eraData.colTough : eraData.colBase;
       ctx.arc(ex, ey - 2, r, Math.PI, 0, false); ctx.lineTo(ex + r, ey + r); ctx.lineTo(ex + r / 2, ey + r - 3);
       ctx.lineTo(ex, ey + r); ctx.lineTo(ex - r / 2, ey + r - 3); ctx.lineTo(ex - r, ey + r); ctx.closePath(); ctx.fill();
       ctx.beginPath(); ctx.fillStyle = '#ffffff'; ctx.arc(ex - 3.5, ey - 3, 2.5, 0, Math.PI * 2); ctx.arc(ex + 3.5, ey - 3, 2.5, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.fillStyle = '#000000'; ctx.arc(ex - 3.5 + (e.dirX || 0) * 1.2, ey - 3 + (e.dirY || 0) * 1.2, 1.2, 0, Math.PI * 2); ctx.arc(ex + 3.5 + (e.dirX || 0) * 1.2, ey - 3 + (e.dirY || 0) * 1.2, 1.2, 0, Math.PI * 2); ctx.fill();
     }
-    if (e.maxHp > 1) {
-      // Cornice sempre visibile anche sui browser che rendono poco evidente il filtro colore.
-      ctx.strokeStyle = eraData.colTough;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(ex - r - 3, ey - r - 3, r * 2 + 6, r * 2 + 6);
+    if (armored) {
+      drawArmorMarker(ex, ey, r * 2 + 4);
       ctx.fillStyle = '#080814'; ctx.fillRect(ex - 10, ey - r - 6, 20, 3);
       ctx.fillStyle = (e.hp === 2) ? eraData.colTough : '#ff0055'; ctx.fillRect(ex - 10, ey - r - 6, 20 * (e.hp / e.maxHp), 3);
     }
@@ -1167,86 +1598,89 @@ function drawHeart(c, x, y, size) {
 }
 
 function drawHUD() {
-  ctx.fillStyle = '#0a0a22'; ctx.fillRect(0, 0, CANVAS_W, HUD_HEIGHT);
-  ctx.strokeStyle = currentBoss.primary; ctx.lineWidth = 1.5; ctx.strokeRect(0, 0, CANVAS_W, HUD_HEIGHT);
-  drawCrispText(`${currentBoss.name}`, 10, 16, '900 12px Courier New', currentBoss.primary, 'left', '#000000', 2);
-  drawCrispText(`PTS: ${score}`, 10, 32, '900 12px Courier New', '#ffff00', 'left', '#000000', 2);
-  drawCrispText(`STAGE ${level}/50`, CANVAS_W / 2, 26, '900 12px Courier New', '#ffffff', 'center', '#000000', 2);
-  drawCrispText(`REC: ${hiScore}`, CANVAS_W - 10, 16, '900 11px Courier New', '#00ffcc', 'right', '#000000', 2);
-
-  let availLives = Math.max(0, lives), textRightX = CANVAS_W - 10 - (availLives * 14);
-  drawCrispText(`VITE:`, textRightX, 33, '900 11px Courier New', '#ff0055', 'right', '#000000', 2);
-  for (let i = 0; i < availLives; i++) drawHeart(ctx, CANVAS_W - 12 - (i * 14), 23, 10);
+  ctx.fillStyle = menuColors.sheet; ctx.fillRect(0, 0, CANVAS_W, HUD_HEIGHT);
+  ctx.fillStyle = menuColors.edge; ctx.fillRect(0, HUD_HEIGHT - 1, CANVAS_W, 1);
+  ctx.fillRect(113, 9, 1, 26); ctx.fillRect(CANVAS_W - 116, 9, 1, 26);
+  drawMenuText(currentBoss.name, 9, 12, headingFont(14), menuColors.cyan, 'left');
+  drawMenuText(`PTS: ${score}`, 9, 30, countFont(11), menuColors.paper, 'left');
+  drawMenuText(`STAGE ${level}/50`, CANVAS_W / 2, 22, headingFont(19), menuColors.gold);
+  drawMenuText(`REC: ${hiScore}`, CANVAS_W - 9, 12, countFont(10), menuColors.muted, 'right');
+  const visibleLives = Math.min(4, Math.max(lives, 0));
+  if (lives > 4) {
+    drawMenuText(`VITE: ×${lives}`, CANVAS_W - 24, 31, countFont(11), menuColors.paper, 'right');
+    drawHeart(ctx, CANVAS_W - 12, 24, 10);
+  } else {
+    drawMenuText('VITE:', CANVAS_W - 10 - visibleLives * 13, 31, countFont(10), menuColors.paper, 'right');
+    for (let i = 0; i < visibleLives; i++) drawHeart(ctx, CANVAS_W - 12 - i * 13, 24, 10);
+  }
+  if (state === 'playing' && storyHintTicks > 0) {
+    drawMenuPanel(29, CANVAS_H - 39, CANVAS_W - 58, 29);
+    drawWrappedText(storyHint, CANVAS_W / 2, CANVAS_H - 24, CANVAS_W - 78, 13, labelFont(13), menuColors.gold);
+  }
 }
 
 function drawVSButton(x, y, width, height, label, selected, color) {
-  ctx.fillStyle = selected ? color : '#101228'; ctx.beginPath(); ctx.roundRect(x, y, width, height, 8); ctx.fill();
-  ctx.strokeStyle = color; ctx.lineWidth = selected ? 3 : 1.5; ctx.stroke();
-  drawCrispText(label, x + width / 2, y + height / 2, '900 12px Courier New', selected ? '#050510' : color, 'center', null, 0);
+  ctx.fillStyle = menuColors.shadow;
+  ctx.fillRect(x + 1, y + 3, width - 2, height);
+  drawMenuPanel(x, y, width, height, selected ? color : menuColors.key, selected ? color : menuColors.edge);
+  drawMenuText(label, x + width / 2, y + height / 2, headingFont(19), selected ? menuColors.ground : menuColors.paper);
 }
 
 function drawModeSelect() {
-  ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  drawCrispText('SCEGLI MODALITÀ', CANVAS_W / 2, 52, '900 23px Courier New', '#00f0ff');
-  drawCrispText('STORIA O SFIDA REALTIME', CANVAS_W / 2, 82, 'bold 11px Courier New', '#ffffff');
+  drawMenuSurface();
+  drawMenuText('SCEGLI MODALITÀ', CANVAS_W / 2, 54, headingFont(35));
   const options = getModeMenuOptions();
   if (modeMenuIndex >= options.length) modeMenuIndex = 0;
   const bH = options.length === 3 ? 62 : 74, startY = options.length === 3 ? 112 : 140;
-  options.forEach((opt, idx) => drawVSButton(42, startY + idx * (bH + 14), CANVAS_W - 84, bH, opt.label, modeMenuIndex === idx, opt.color));
-  drawCrispText('▲ ▼ SCEGLI  •  BOMBA CONFERMA', CANVAS_W / 2, 370, '900 10px Courier New', '#00ffcc');
-  if (getStorySave()) drawCrispText('SALVATAGGIO STORIA DISPONIBILE', CANVAS_W / 2, 405, '900 10px Courier New', '#ffea00');
+  options.forEach((opt, idx) => drawVSButton(42, startY + idx * (bH + 14), CANVAS_W - 84, bH, opt.label, modeMenuIndex === idx, menuColors.gold));
+  if (storyMenuMessage) drawMenuText(storyMenuMessage, CANVAS_W / 2, 346, labelFont(11), menuColors.coral);
+  drawMenuText('FRECCE E INVIO · O TOCCA', CANVAS_W / 2, 370, labelFont(12), menuColors.muted);
 }
 
 function drawVSMenu() {
-  ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  drawCrispText('MULTIPLAYER VS', CANVAS_W / 2, 62, '900 25px Courier New', '#ff0055');
-  drawCrispText('SUPABASE REALTIME ARENA', CANVAS_W / 2, 92, '900 11px Courier New', '#00f0ff');
-  drawVSButton(28, 150, 130, 74, 'CREA PARTITA', vsMenuIndex === 0, '#00ffcc');
-  drawVSButton(180, 150, 130, 74, 'UNISCITI', vsMenuIndex === 1, '#ffea00');
-  drawCrispText('Il creatore avvia quando tutti', CANVAS_W / 2, 270, 'bold 11px Courier New', '#ffffff');
-  drawCrispText('hanno scelto e sono pronti.', CANVAS_W / 2, 288, 'bold 11px Courier New', '#ffffff');
-  if (vsStatusMessage) drawCrispText(vsStatusMessage, CANVAS_W / 2, 338, '900 12px Courier New', '#ff5577');
+  drawMenuSurface();
+  drawMenuText('MULTIPLAYER VS', CANVAS_W / 2, 62, headingFont(35), menuColors.cyan);
+  drawVSButton(28, 150, 130, 74, 'CREA PARTITA', vsMenuIndex === 0, menuColors.gold);
+  drawVSButton(180, 150, 130, 74, 'UNISCITI', vsMenuIndex === 1, menuColors.gold);
+  drawWrappedText('Il creatore avvia quando tutti hanno scelto e sono pronti.', CANVAS_W / 2, 278, CANVAS_W - 66, 18, labelFont(14), menuColors.paper);
+  if (vsStatusMessage) drawWrappedText(vsStatusMessage, CANVAS_W / 2, 338, CANVAS_W - 34, 16, labelFont(13), menuColors.coral);
 }
 
 function drawVSJoin() {
-  ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  drawCrispText('UNISCITI ALLA STANZA', CANVAS_W / 2, 82, '900 19px Courier New', '#00f0ff');
-  drawCrispText('INSERISCI IL CODICE DI 4 CARATTERI', CANVAS_W / 2, 132, '900 10px Courier New', '#ffffff');
-  drawVSButton(82, 260, 174, 48, 'ENTRA ►', true, '#ffea00');
-  drawCrispText('ESC PER TORNARE', CANVAS_W / 2, 338, 'bold 10px Courier New', '#ff5577');
-  if (vsStatusMessage) drawCrispText(vsStatusMessage, CANVAS_W / 2, 365, '900 10px Courier New', '#ff5577');
+  drawMenuSurface();
 }
 
 function drawVSLobby() {
-  ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  drawCrispText(`STANZA: ${vsRoomCode}`, CANVAS_W / 2, 22, '900 21px Courier New', '#00f0ff');
-  drawCrispText('CONDIVIDI QUESTO CODICE PER FAR GIOCARE ALTRI', CANVAS_W / 2, 42, '900 9px Courier New', '#ffffff');
+  drawMenuSurface();
+  drawMenuText(`STANZA: ${vsRoomCode}`, CANVAS_W / 2, 23, countFont(20), menuColors.gold);
+  drawMenuText('CONDIVIDI IL CODICE', CANVAS_W / 2, 42, labelFont(13), menuColors.muted);
 
   const local = vsPlayers[vsClientId];
-  if (!local) { drawCrispText(vsStatusMessage || 'CONNESSIONE...', CANVAS_W / 2, 210, '900 15px Courier New', '#ffea00'); return; }
+  if (!local) { drawMenuText(vsStatusMessage || 'CONNESSIONE...', CANVAS_W / 2, 210, headingFont(25), menuColors.gold); return; }
   const slot = VS_SLOTS[local.slotIndex];
-  drawCrispText(`RUOLO: ${slot.label} (${slot.corner})`, CANVAS_W / 2, 62, '900 13px Courier New', slot.hex);
+  drawMenuText(`RUOLO: ${slot.label} (${slot.corner})`, CANVAS_W / 2, 62, labelFont(13), menuColors.paper);
 
   const character = CHARACTERS[getVSCharacterKey()];
   if (character.portrait?.complete && character.portrait.naturalWidth) {
     ctx.save(); ctx.beginPath(); ctx.roundRect(CANVAS_W / 2 - 40, 78, 80, 72, 8); ctx.clip();
     ctx.drawImage(character.portrait, CANVAS_W / 2 - 40, 78, 80, 72); ctx.restore();
-    ctx.strokeStyle = slot.hex; ctx.lineWidth = 2.5; ctx.strokeRect(CANVAS_W / 2 - 40, 78, 80, 72);
+    ctx.strokeStyle = menuColors.edge; ctx.lineWidth = 1; ctx.strokeRect(CANVAS_W / 2 - 40, 78, 80, 72);
   }
-  drawCrispText(`◄ ${character.name} ►`, CANVAS_W / 2, 164, '900 15px Courier New', slot.hex);
+  drawMenuText(`◄ ${character.name} ►`, CANVAS_W / 2, 164, headingFont(16), slot.hex);
 
   const roundOpt = VS_ROUNDS_OPTIONS[vsRoundsIndex];
-  drawVSButton(42, 182, CANVAS_W - 84, 34, `FORMATO: ${roundOpt.label}`, true, '#ffea00');
-  if (vsIsHost) drawCrispText('TOCCA FORMATO PER CAMBIARE MODALITÀ', CANVAS_W / 2, 226, '900 8px Courier New', '#ffaa00');
+  drawVSButton(42, 182, CANVAS_W - 84, 34, `VINCE CHI ARRIVA A ${roundOpt.target}`, vsIsHost, menuColors.gold);
 
   Object.values(vsPlayers).sort((a, b) => a.slotIndex - b.slotIndex).forEach((item, index) => {
     const itemSlot = VS_SLOTS[item.slotIndex];
-    drawCrispText(`${itemSlot.label}: ${item.username} (${item.character}) ${item.ready ? '✓' : '...'}`, 18, 250 + index * 22, '900 10px Courier New', itemSlot.hex, 'left', '#000000', 2);
+    ctx.fillStyle = itemSlot.hex; ctx.fillRect(18, 234 + index * 22, 3, 16);
+    drawMenuText(`${itemSlot.label}: ${item.username} · ${item.ready ? 'PRONTO' : 'ATTESA'}`, 26, 242 + index * 22, labelFont(12), menuColors.paper, 'left');
   });
 
-  drawCrispText(vsIsHost ? 'TOCCA PRONTO • POI AVVIA LA PARTITA' : 'TOCCA PRONTO', CANVAS_W / 2, 365, '900 10px Courier New', '#ffea00');
-  drawCrispText(local.ready ? 'STATO: PRONTO ✓' : 'CONFERMA QUANDO SEI PRONTO', CANVAS_W / 2, 388, '900 11px Courier New', local.ready ? '#00ff66' : '#ffffff');
-  if (vsStatusMessage) drawCrispText(vsStatusMessage, CANVAS_W / 2, 412, '900 9px Courier New', '#ff5577');
+  const canStart = Object.keys(vsPlayers).length >= 2 && Object.values(vsPlayers).every(item => item.ready);
+  drawVSButton(vsIsHost ? 22 : 76, 346, vsIsHost ? 140 : 186, 49, local.ready ? 'PRONTO ✓' : 'SONO PRONTO', local.ready, menuColors.cyan);
+  if (vsIsHost) drawVSButton(176, 346, 140, 49, 'AVVIA ►', canStart, menuColors.gold);
+  if (vsStatusMessage) drawWrappedText(vsStatusMessage, CANVAS_W / 2, 414, CANVAS_W - 26, 12, labelFont(12), menuColors.coral);
 }
 
 function drawVSPlayer(item) {
@@ -1265,38 +1699,44 @@ function drawVSPlayer(item) {
 }
 
 function drawVSGame() {
-  drawGameWorld();
+  drawGameWorld(false);
 
-  ctx.fillStyle = '#060618'; ctx.fillRect(0, 0, CANVAS_W, HUD_HEIGHT);
-  ctx.strokeStyle = VS_SLOTS[vsLocalSlot || 0].hex; ctx.lineWidth = 1.5; ctx.strokeRect(0, 0, CANVAS_W, HUD_HEIGHT);
+  ctx.fillStyle = menuColors.sheet; ctx.fillRect(0, 0, CANVAS_W, HUD_HEIGHT);
+  ctx.fillStyle = VS_SLOTS[vsLocalSlot || 0].hex; ctx.fillRect(0, HUD_HEIGHT - 2, CANVAS_W, 2);
 
   const activePlayers = Object.values(vsPlayers).filter(i => i.alive).length;
   const totalPlayers = Object.keys(vsPlayers).length;
   const opt = VS_ROUNDS_OPTIONS[vsRoundsIndex];
 
-  drawCrispText(`STANZA: ${vsRoomCode}`, 10, 16, '900 11px Courier New', '#00f0ff', 'left', '#000000', 2);
-  drawCrispText(`IN VITA: ${activePlayers}/${totalPlayers}`, 10, 32, '900 11px Courier New', '#00ffcc', 'left', '#000000', 2);
+  drawMenuText(`STANZA: ${vsRoomCode}`, 10, 15, countFont(11), menuColors.paper, 'left');
+  drawMenuText(`IN VITA: ${activePlayers}/${totalPlayers}`, 10, 31, countFont(10), menuColors.cyan, 'left');
 
-  drawCrispText(`ROUND ${vsCurrentRound}`, CANVAS_W / 2, 16, '900 13px Courier New', '#ffea00', 'center', '#000000', 2);
-  drawCrispText(`${opt.label} (REC ${opt.target})`, CANVAS_W / 2, 32, '900 10px Courier New', '#ffffff', 'center', '#000000', 2);
+  drawMenuText(`ROUND ${vsCurrentRound}`, CANVAS_W / 2, 14, headingFont(17), menuColors.gold);
+  drawMenuText(opt.label, CANVAS_W / 2, 31, labelFont(11), menuColors.paper);
 
   const myScore = vsScores[vsClientId] || 0;
-  drawCrispText(`VITTORIE TU: ${myScore}`, CANVAS_W - 10, 24, '900 11px Courier New', VS_SLOTS[vsLocalSlot || 0].hex, 'right', '#000000', 2);
+  drawMenuText(`VITTORIE TU: ${myScore}`, CANVAS_W - 10, 23, countFont(10), menuColors.paper, 'right');
 
   Object.values(vsPlayers).forEach(drawVSPlayer);
+  if (vsRoundFinished && vsStatusMessage) {
+    drawMenuPanel(35, CANVAS_H / 2 - 27, CANVAS_W - 70, 54);
+    drawWrappedText(vsStatusMessage, CANVAS_W / 2, CANVAS_H / 2, CANVAS_W - 84, 17, labelFont(15), menuColors.gold);
+  }
 }
 
 function drawVSWinner() {
-  ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  drawMenuSurface();
+  const top = shortLandscape?.matches ? 12 : 40;
+  const step = shortLandscape?.matches ? 29 : 38;
+  drawMenuPanel(20, top, CANVAS_W - 40, step * 6);
   const winner = vsWinnerId ? vsPlayers[vsWinnerId] : null, winnerSlot = winner ? VS_SLOTS[winner.slotIndex] : null;
-  drawCrispText('PARTITA TERMINATA', CANVAS_W / 2, 80, '900 20px Courier New', '#ffffff');
-  drawCrispText(winner ? 'VINCITORE MATCH!' : 'PAREGGIO!', CANVAS_W / 2, 130, '900 26px Courier New', winnerSlot?.hex || '#ffea00');
+  drawMenuText('PARTITA TERMINATA', CANVAS_W / 2, top + step, labelFont(14), menuColors.muted);
+  drawMenuText(winner ? 'VINCITORE MATCH!' : 'PAREGGIO!', CANVAS_W / 2, top + step * 2, headingFont(31), menuColors.gold);
   if (winner) {
-    drawCrispText(winner.username, CANVAS_W / 2, 180, '900 24px Courier New', winnerSlot.hex);
-    drawCrispText(`${winnerSlot.label} • ${winner.character}`, CANVAS_W / 2, 210, '900 13px Courier New', '#ffffff');
-    drawCrispText(`VITTORIE TOTALI: ${vsScores[winner.id] || 0}`, CANVAS_W / 2, 240, '900 14px Courier New', '#00ffcc');
+    drawWrappedText(winner.username, CANVAS_W / 2, top + step * 3, CANVAS_W - 64, 21, headingFont(24), winnerSlot.hex);
+    drawMenuText(`${winnerSlot.label} • ${winner.character}`, CANVAS_W / 2, top + step * 4, labelFont(14));
+    drawMenuText(`VITTORIE TOTALI: ${vsScores[winner.id] || 0}`, CANVAS_W / 2, top + step * 5, countFont(13), menuColors.cyan);
   }
-  drawCrispText('PREMI BOMBA PER TORNARE AL MENU', CANVAS_W / 2, 340, '900 12px Courier New', '#00f0ff');
 }
 
 function drawScreens() {
@@ -1306,63 +1746,63 @@ function drawScreens() {
   if (state === 'VS_JOIN') { drawVSJoin(); return; }
   if (state === 'VS_LOBBY') { drawVSLobby(); return; }
   if (state === 'VS_WINNER') { drawVSWinner(); return; }
+  if (state === 'CHAR_SELECT') { drawMenuSurface(); return; }
 
   if (state === 'COVER') {
     if (ASSETS.COVER?.complete && ASSETS.COVER.naturalWidth !== 0) ctx.drawImage(ASSETS.COVER, 0, 0, W, H);
     else {
-      ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, W, H);
-      drawCrispText('CYBER RUN: BOMBER', W / 2, 180, '900 24px Courier New', '#00f0ff');
-      drawCrispText('AGENCY ARCADE', W / 2, 220, '900 16px Courier New', '#ffea00');
+      drawMenuSurface();
+      drawMenuText('CYBER RUN: BOMBER', W / 2, 180, headingFont(34), menuColors.cyan);
+      drawMenuText('AGENCY ARCADE', W / 2, 220, headingFont(21), menuColors.gold);
     }
-    if (Math.floor(frame / 45) % 2 === 0) drawCrispText('PREMI BOMBA PER INIZIARE ►', W / 2, H - 25, '900 14px Courier New', '#00ffcc');
+    drawVSButton((W - 200) / 2, H - 58, 200, 44, 'GIOCA ►', true, menuColors.gold);
     return;
   }
 
   if (state === 'STORY') {
-    ctx.fillStyle = 'rgba(6, 6, 20, 0.98)'; ctx.fillRect(0, 0, W, H);
-    drawCrispText('LA STORIA', W / 2, 42, '900 24px Courier New', '#ffea00');
-    ctx.beginPath(); ctx.fillStyle = '#120a28'; ctx.roundRect(14, 62, W - 28, H - 105, 12); ctx.fill();
-    ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = 2.5; ctx.stroke();
-    drawCrispText('Laura e Guido sono nei guai!', W / 2, 88, '900 15px Courier New', '#ff0055');
-    ['Un’ondata di file corrotti', 'ha invaso il server:', 'grafiche rovinate, export', 'sbagliati e bozze inutilizzabili', 'stanno per compromettere', 'la consegna!']
-      .forEach((l, idx) => drawCrispText(l, W / 2, 122 + idx * 18, 'bold 12px Courier New', '#ffffff'));
-    ['Piazza le bombe di Cleanup,', 'fai saltare i file spazzatura', 'e salva più grafiche possibile', 'prima delle 18:30!']
-      .forEach((l, idx) => drawCrispText(l, W / 2, 252 + idx * 20, '900 13px Courier New', '#00ffcc'));
-    if (Math.floor(frame / 40) % 2 === 0) drawCrispText('CONTINUA ►', W / 2, H - 20, '900 15px Courier New', '#ffea00');
+    drawMenuSurface();
+    drawMenuText('LA STORIA', W / 2, 33, headingFont(34));
+    drawMenuPanel(15, 65, W - 30, 278);
+    ctx.fillStyle = menuColors.cyan;
+    ctx.fillRect(15, 65, W - 30, 3);
+    drawMenuText('Laura e Guido sono nei guai!', 32, 99, headingFont(23), menuColors.cyan, 'left');
+    drawWrappedText(
+      'Un’ondata di file corrotti ha invaso il server: grafiche rovinate, export sbagliati e bozze inutilizzabili stanno per compromettere la consegna!',
+      32, 172, W - 64, 21, labelFont(16), menuColors.paper, 'left'
+    );
+    ctx.fillStyle = menuColors.edge; ctx.fillRect(32, 232, W - 64, 1);
+    drawWrappedText(
+      'Piazza le bombe di Cleanup, fai saltare i file spazzatura e salva più grafiche possibile prima delle 18:30!',
+      32, 283, W - 64, 20, labelFont(15), menuColors.gold, 'left'
+    );
+    drawVSButton((W - 192) / 2, H - 58, 192, 44, 'CONTINUA ►', true, menuColors.gold);
     return;
   }
 
   if (state === 'RULES') {
-    ctx.fillStyle = '#060614'; ctx.fillRect(0, 0, W, H);
-
+    drawMenuSurface();
     const drawRuleCard = (y, color, title, action, drawVisual) => {
       ctx.save();
-      ctx.fillStyle = '#101228';
-      ctx.beginPath(); ctx.roundRect(12, y, W - 24, 88, 10); ctx.fill();
-      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = color; ctx.fillRect(12, y, 6, 88);
-
-      // Area grafica a sinistra: centro della colonna sinistra a X = 70, Y = y + 44
-      drawVisual(70, y + 44);
-
-      // Testi a destra (allineati a sinistra a X = 135)
-      drawCrispText(title, 135, y + 33, '900 14px Courier New', color, 'left');
-      drawCrispText(action, 135, y + 55, '900 11px Courier New', '#ffffff', 'left');
+      drawMenuPanel(12, y, W - 24, 72);
+      ctx.fillStyle = color; ctx.fillRect(12, y + 8, 3, 56);
+      drawVisual(70, y + 36);
+      drawMenuText(title, 126, y + 27, headingFont(20), color, 'left');
+      drawMenuText(action, 126, y + 50, labelFont(13), menuColors.paper, 'left');
       ctx.restore();
     };
 
-    drawCrispText('COME SI GIOCA', W / 2, 22, '900 21px Courier New', '#00f0ff');
-    drawCrispText('3 COSE DA RICORDARE', W / 2, 40, '900 10px Courier New', '#ffffff');
+    drawMenuText('COME SI GIOCA', W / 2, 22, headingFont(30));
+    drawMenuText('3 COSE DA RICORDARE', W / 2, 44, labelFont(12), menuColors.muted);
 
     // Card 1: Bomba ingrandita del 50% (48x48)
-    drawRuleCard(48, '#ffea00', 'PIAZZA LA BOMBA', 'ROMPI I FILE', (x, y) => {
+    drawRuleCard(58, menuColors.gold, 'PIAZZA LA BOMBA', 'ROMPI I FILE', (x, y) => {
       ctx.imageSmoothingEnabled = false;
       if (ASSETS.BOMBA.complete && ASSETS.BOMBA.naturalWidth) ctx.drawImage(ASSETS.BOMBA, x - 24, y - 24, 48, 48);
       else { ctx.fillStyle = '#ffea00'; ctx.beginPath(); ctx.arc(x, y, 21, 0, Math.PI * 2); ctx.fill(); }
     });
 
     // Card 2: Bug/Mostri ingranditi del 50% (30x30 ciascuno)
-    drawRuleCard(142, '#ff0055', 'EVITA I BUG', 'ESPLODI E SCAPPA', (x, y) => {
+    drawRuleCard(138, menuColors.coral, 'EVITA I BUG', 'ESPLODI E SCAPPA', (x, y) => {
       ctx.imageSmoothingEnabled = false;
       const monsterLayout = [
         { img: ASSETS.MOSTRI[1], x: x - 18, y: y - 12 },
@@ -1380,7 +1820,7 @@ function drawScreens() {
     });
 
     // Card 3: Bonus/Powerup ingranditi del 50% (30x30 ciascuno)
-    drawRuleCard(236, '#00ffcc', 'PRENDI I BONUS', 'DIVENTA PIÙ FORTE', (x, y) => {
+    drawRuleCard(218, menuColors.cyan, 'PRENDI I BONUS', 'DIVENTA PIÙ FORTE', (x, y) => {
       ctx.imageSmoothingEnabled = false;
       const bonusLayout = [
         { img: ASSETS.FUOCO, x: x - 18, y: y - 12 },
@@ -1394,194 +1834,177 @@ function drawScreens() {
       });
     });
 
-    ctx.fillStyle = '#17102d';
-    ctx.beginPath(); ctx.roundRect(12, 330, W - 24, 72, 10); ctx.fill();
-    ctx.strokeStyle = '#9d5cff'; ctx.lineWidth = 2; ctx.stroke();
+    drawMenuPanel(12, 299, W - 24, 76);
+    const controlsY = 328;
+    ctx.strokeStyle = menuColors.edge; ctx.lineWidth = 1;
+    ctx.fillStyle = menuColors.ground; ctx.beginPath(); ctx.arc(84, controlsY, 21, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = menuColors.cyan; ctx.beginPath(); ctx.arc(80, controlsY - 4, 9, 0, Math.PI * 2); ctx.fill();
+    drawMenuText('MUOVITI', 84, 359, labelFont(12));
 
-    const controlsY = 358;
-    ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = 3;
-    ctx.fillStyle = '#0a0318';
-    ctx.beginPath(); ctx.arc(84, controlsY, 21, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#ff007f';
-    ctx.beginPath(); ctx.arc(80, controlsY - 4, 9, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke();
-    drawCrispText('MUOVITI', 84, 390, '900 11px Courier New', '#ffffff');
-
-    ctx.fillStyle = '#ff0055';
-    ctx.beginPath(); ctx.arc(254, controlsY, 23, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ff8aac'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#674127'; ctx.beginPath(); ctx.arc(254, controlsY, 23, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = menuColors.gold; ctx.lineWidth = 1; ctx.stroke();
     if (ASSETS.BOMBA.complete && ASSETS.BOMBA.naturalWidth) ctx.drawImage(ASSETS.BOMBA, 238, controlsY - 16, 32, 32);
-    drawCrispText('BOMBA', 254, 390, '900 11px Courier New', '#ffffff');
+    drawMenuText('BOMBA', 254, 359, labelFont(12));
 
-    if (Math.floor(frame / 40) % 2 === 0) drawCrispText('TOCCA PER CONTINUARE', W / 2, H - 12, '900 12px Courier New', '#ffea00');
+    drawVSButton((W - 220) / 2, H - 52, 220, 43, 'TOCCA PER CONTINUARE', true, menuColors.gold);
     return;
   }
 
   if (state === 'POWERUPS_INFO') {
-    ctx.fillStyle = 'rgba(6, 6, 20, 0.98)'; ctx.fillRect(0, 0, W, H);
-    drawCrispText('MODULI & POTENZIAMENTI', W / 2, 32, '900 18px Courier New', '#ffea00');
+    drawMenuSurface();
+    drawMenuText('MODULI & POTENZIAMENTI', W / 2, 31, headingFont(27));
     [
       { key: 'BOMBA', title: 'GOMMA VETTORIALE', desc: '+1 Gomma (Cancella Blocchi)', col: '#ff0055', emoji: '💣' },
       { key: 'FUOCO', title: 'WARP BRUSH', desc: '+1 Raggio Esplosione', col: '#ffaa00', emoji: '🔥' },
       { key: 'SCARPA', title: 'ACCELERATORE ITERAZIONE', desc: '+20% Vel. Elaborazione', col: '#00ffcc', emoji: '👟' },
       { key: 'CAFFE', title: 'CACHE PUNTI LAYERS', desc: '+300 Punti Extra Layers', col: '#ffd700', emoji: '☕' },
       { key: 'CUORE', title: 'CUORE DEL TEMPO', desc: 'Bonus recupero (+1 Vita)', col: '#ff007f', emoji: '❤️' }
-    ].forEach((item, idx) => {
-      let boxY = 48 + idx * 56;
-      ctx.fillStyle = '#101228'; ctx.beginPath(); ctx.roundRect(14, boxY, W - 28, 50, 8); ctx.fill();
-      ctx.strokeStyle = item.col; ctx.lineWidth = 1.5; ctx.stroke();
-      if (ASSETS[item.key]?.complete && ASSETS[item.key].naturalWidth !== 0) ctx.drawImage(ASSETS[item.key], 24, boxY + 11, 28, 28);
-      else drawCrispText(item.emoji, 38, boxY + 25, '20px sans-serif', '#ffffff', 'center', null, 0);
-      drawCrispText(item.title, 62, boxY + 18, '900 12px Courier New', item.col, 'left');
-      drawCrispText(item.desc, 62, boxY + 35, 'bold 11px Courier New', '#ffffff', 'left');
+    ].forEach((item, index) => {
+      const y = 54 + index * 62;
+      drawMenuPanel(14, y, W - 28, 54);
+      ctx.fillStyle = item.col; ctx.fillRect(14, y + 9, 3, 36);
+      if (ASSETS[item.key]?.complete && ASSETS[item.key].naturalWidth !== 0) ctx.drawImage(ASSETS[item.key], 24, y + 13, 28, 28);
+      else drawMenuText(item.emoji, 38, y + 27, '20px sans-serif');
+      drawMenuText(item.title, 62, y + 18, headingFont(17), menuColors.cyan, 'left');
+      drawMenuText(item.desc, 62, y + 38, labelFont(13), menuColors.paper, 'left');
     });
-    if (Math.floor(frame / 40) % 2 === 0) drawCrispText('CONTINUA ►', W / 2, H - 15, '900 15px Courier New', '#ffea00');
-    return;
-  }
-
-  if (state === 'CHAR_SELECT') {
-    ctx.fillStyle = 'rgba(6, 6, 20, 0.98)'; ctx.fillRect(0, 0, W, H);
-    drawCrispText('SCEGLI IL TUO GRAFICO 🎨', W / 2, 34, '900 20px Courier New', '#ffff00');
-    let c = CHARACTERS[charList[charSelectIndex]];
-    ctx.beginPath(); ctx.fillStyle = '#101228'; ctx.roundRect(14, 52, W - 28, H - 90, 14); ctx.fill();
-    ctx.strokeStyle = c.primary; ctx.lineWidth = 3; ctx.stroke();
-    if (c.portrait?.complete && c.portrait.naturalWidth !== 0) {
-      ctx.save(); ctx.beginPath(); ctx.roundRect(W / 2 - 60, 64, 120, 110, 10); ctx.clip();
-      ctx.drawImage(c.portrait, W / 2 - 60, 64, 120, 110); ctx.restore();
-      ctx.strokeStyle = c.primary; ctx.lineWidth = 2; ctx.strokeRect(W / 2 - 60, 64, 120, 110);
-    }
-    drawCrispText(c.name, W / 2, 200, '900 24px Courier New', c.primary);
-    drawCrispText(c.role, W / 2, 224, '900 13px Courier New', '#ffffff');
-    drawCrispText(c.perkBonusTitle, W / 2, 256, '900 13px Courier New', '#ffff00');
-    drawCrispText(c.perkBonusDesc, W / 2, 274, 'bold 12px Courier New', '#ffffff');
-    drawCrispText(c.perkMalusTitle, W / 2, 298, '900 13px Courier New', '#ff0055');
-    drawCrispText(c.perkMalusDesc, W / 2, 316, 'bold 12px Courier New', '#ffffff');
-    drawCrispText('◄', 32, 175, '900 30px Courier New', '#ffea00');
-    drawCrispText('►', W - 32, 175, '900 30px Courier New', '#ffea00');
-    if (Math.floor(frame / 40) % 2 === 0) drawCrispText('CONTINUA ►', W / 2, H - 20, '900 16px Courier New', c.primary);
+    drawVSButton((W - 192) / 2, H - 58, 192, 44, 'CONTINUA ►', true, menuColors.gold);
     return;
   }
 
   if (state === 'ERA_INTRO') {
-    ctx.save(); ctx.fillStyle = 'rgba(6, 2, 18, 0.96)'; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#0e051b'; ctx.beginPath(); ctx.roundRect(10, 10, W - 20, H - 20, 14); ctx.fill();
-    ctx.strokeStyle = '#ffea00'; ctx.lineWidth = 2.5; ctx.stroke();
-    let eraData = ERAS_INFO[currentEraIndex - 1], isBossLvl = (level % 10 === 0);
-    drawCrispText(`STAGE ${level}/50`, W / 2, 30, '900 16px Courier New', '#ffea00');
-    drawCrispText(eraData.name, W / 2, 48, '900 13px Courier New', eraData.colBase);
-    ctx.fillStyle = '#140a28'; ctx.beginPath(); ctx.roundRect(20, 62, W - 40, 60, 8); ctx.fill();
-    ctx.strokeStyle = eraData.colBase; ctx.lineWidth = 1.5; ctx.stroke();
-    let lines = isBossLvl ? eraData.storyBoss : eraData.storyEra;
-    lines.forEach((l, idx) => drawCrispText(l, W / 2, 78 + idx * 16, 'bold 11px Courier New', '#ffffff'));
+    ctx.fillStyle = '#061119ed'; ctx.fillRect(0, 0, W, H);
+    drawMenuPanel(10, 10, W - 20, H - 20);
+    const era = ERAS_INFO[currentEraIndex - 1];
+    const boss = enemies.find(enemy => enemy.isBoss);
+    drawMenuText(`STAGE ${level}/50`, W / 2, 27, countFont(13), menuColors.gold);
+    drawMenuText(era.name, W / 2, 50, headingFont(22));
+    drawMenuPanel(20, 66, W - 40, 72, menuColors.ground);
+    const briefing = boss ? era.storyBoss : era.storyEra;
+    drawWrappedText(briefing.join(' '), W / 2, 102, W - 58, 15, labelFont(12), menuColors.paper);
 
-    if (isBossLvl) {
-      let bossEra = Math.min(5, Math.floor(level / 10));
-      ctx.fillStyle = '#160a2c'; ctx.beginPath(); ctx.roundRect(20, 132, W - 40, 168, 10); ctx.fill();
-      ctx.strokeStyle = '#ff0055'; ctx.lineWidth = 2; ctx.stroke();
-      drawCrispText('⚠️ ALLERTA MEGA BOSS (2x2) ⚠️', W / 2, 150, '900 12px Courier New', '#ff0055');
-      let bImg = ASSETS.BOSSI[bossEra], bx = W / 2 - 24, by = 164;
-      ctx.fillStyle = '#080818'; ctx.fillRect(bx - 3, by - 3, 54, 54);
-      ctx.strokeStyle = '#ff0055'; ctx.lineWidth = 1.5; ctx.strokeRect(bx - 3, by - 3, 54, 54);
-      if (bImg?.complete && bImg.naturalWidth !== 0) ctx.drawImage(bImg, bx, by, 48, 48);
-      else drawCrispText(`BOSS ${bossEra}`, W / 2, by + 24, '900 12px Courier New', eraData.colBase);
-      drawCrispText(eraData.boss, W / 2, 234, '900 13px Courier New', '#ffea00');
-      drawCrispText(`RESISTENZA: ${8 + (bossEra - 1) * 3} COLPI`, W / 2, 254, 'bold 11px Courier New', '#ffffff');
+    if (boss) {
+      drawMenuPanel(20, 147, W - 40, 151, menuColors.ground);
+      ctx.fillStyle = menuColors.coral; ctx.fillRect(20, 147, 3, 151);
+      drawMenuText('⚠️ ALLERTA MEGA BOSS (2x2) ⚠️', W / 2, 165, headingFont(16), menuColors.coral);
+      const image = ASSETS.BOSSI[boss.era];
+      const imageX = W / 2 - 24, imageY = 181;
+      drawMenuPanel(imageX - 3, imageY - 3, 54, 54, menuColors.sheet);
+      if (image?.complete && image.naturalWidth) ctx.drawImage(image, imageX, imageY, 48, 48);
+      else drawMenuText(`BOSS ${boss.era}`, W / 2, imageY + 24, headingFont(13), menuColors.coral);
+      drawWrappedText(era.boss, W / 2, 252, W - 56, 16, headingFont(18), menuColors.gold);
+      drawMenuText(`RESISTENZA: ${boss.maxHp} COLPI`, W / 2, 278, labelFont(13));
     } else {
-      let cardW = 142, cardH = 168, mImg = ASSETS.MOSTRI[currentEraIndex];
-      // Card 1
-      ctx.fillStyle = '#160a2c'; ctx.beginPath(); ctx.roundRect(20, 132, cardW, cardH, 10); ctx.fill();
-      ctx.strokeStyle = eraData.colBase; ctx.lineWidth = 2; ctx.stroke();
-      drawCrispText("MOSTRO BASE", 20 + cardW / 2, 148, '900 11px Courier New', '#ffffff');
-      drawCrispText(eraData.monster, 20 + cardW / 2, 164, '900 11px Courier New', eraData.colBase);
-      if (mImg?.complete && mImg.naturalWidth !== 0) ctx.drawImage(mImg, 20 + cardW / 2 - 20, 178, 40, 40);
-      drawCrispText("RESISTENZA: 1 HP", 20 + cardW / 2, 244, 'bold 10px Courier New', '#ffffff');
-      drawCrispText("+200 PUNTI", 20 + cardW / 2, 260, '900 11px Courier New', '#00ffcc');
-
-      // Card 2
-      ctx.fillStyle = '#160a2c'; ctx.beginPath(); ctx.roundRect(W - 20 - cardW, 132, cardW, cardH, 10); ctx.fill();
-      ctx.strokeStyle = eraData.colTough; ctx.lineWidth = 2; ctx.stroke();
-      drawCrispText("CORAZZATO", W - 20 - cardW / 2, 148, '900 11px Courier New', '#ffffff');
-      drawCrispText(eraData.monster, W - 20 - cardW / 2, 164, '900 11px Courier New', eraData.colTough);
-      if (mImg?.complete && mImg.naturalWidth !== 0) {
-        ctx.save(); ctx.filter = eraData.filterTough; ctx.drawImage(mImg, W - 20 - cardW / 2 - 20, 178, 40, 40); ctx.restore();
+      const cardWidth = 142;
+      const image = ASSETS.MOSTRI[currentEraIndex];
+      for (const armored of [false, true]) {
+        const cardX = armored ? W - 20 - cardWidth : 20;
+        const x = cardX + cardWidth / 2;
+        const accent = armored ? menuColors.gold : menuColors.cyan;
+        drawMenuPanel(cardX, 147, cardWidth, 151, menuColors.ground);
+        ctx.fillStyle = accent; ctx.fillRect(cardX, 147, cardWidth, 3);
+        drawMenuText(armored ? 'CORAZZATO' : 'MOSTRO BASE', x, 165, headingFont(17), accent);
+        drawWrappedText(era.monster, x, 187, cardWidth - 16, 13, labelFont(12), menuColors.paper);
+        if (image?.complete && image.naturalWidth) {
+          ctx.save();
+          if (armored) ctx.filter = era.filterTough;
+          ctx.drawImage(image, x - 20, 202, 40, 40);
+          ctx.restore();
+        }
+        if (armored) drawArmorMarker(x, 222, 40);
+        drawMenuText(armored ? 'RESISTENZA: 2 HP' : 'RESISTENZA: 1 HP', x, 261, labelFont(12));
+        drawMenuText(armored ? '+350 PUNTI' : '+200 PUNTI', x, 281, countFont(11), accent);
       }
-      drawCrispText("RESISTENZA: 2 HP", W - 20 - cardW / 2, 244, 'bold 10px Courier New', '#ffffff');
-      drawCrispText("+350 PUNTI", W - 20 - cardW / 2, 260, '900 11px Courier New', '#ffaa00');
     }
-    drawCrispText(`MOLTIPLICATORE: x${currentBoss.scoreMult}`, W / 2, 312, '900 12px Courier New', '#00ffcc');
-    drawCrispText('Pulisci il server dai file corrotti!', W / 2, 328, 'bold 11px Courier New', '#ffea00');
-    ctx.fillStyle = (Math.floor(frame / 30) % 2 === 0) ? '#ffea00' : '#ffd700';
-    ctx.beginPath(); ctx.roundRect((W - 200) / 2, 352, 200, 36, 8); ctx.fill();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
-    drawCrispText('INIZIA STAGE ►', W / 2, 370, '900 13px Courier New', '#000000', 'center', null, 0);
-    ctx.restore(); return;
-  }
-
-  if (state === 'PAUSE') {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.85)'; ctx.fillRect(0, 0, W, H);
-    drawCrispText('IN PAUSA', W / 2, 135, '900 30px Courier New', '#ffea00');
-    drawCrispText('TOCCA SOPRA PER RIPRENDERE', W / 2, 188, '900 12px Courier New', '#00f0ff');
-    drawVSButton(62, 245, W - 124, 58, 'SALVA ED ESCI', true, '#00ffcc');
-    drawCrispText('USA I COMANDI TOUCH', W / 2, 326, '900 10px Courier New', '#ffffff');
+    drawMenuText(`MOLTIPLICATORE: x${currentBoss.scoreMult}`, W / 2, 313, countFont(11), menuColors.cyan);
+    drawMenuText('Pulisci il server dai file corrotti!', W / 2, 332, labelFont(13));
+    drawVSButton((W - 200) / 2, 348, 200, 46, 'INIZIA STAGE ►', true, menuColors.gold);
     return;
   }
 
-  if (state === 'gameover') {
-    ctx.fillStyle = 'rgba(0,0,0,0.88)'; ctx.fillRect(0, 0, W, H);
-    drawCrispText('GAME OVER 💀', W / 2, H / 2 - 35, '900 34px Courier New', currentBoss.primary);
-    drawCrispText(`SCORE: ${score}`, W / 2, H / 2 + 10, '900 20px Courier New', '#ffff00');
-    drawCrispText(`RECORD: ${hiScore}`, W / 2, H / 2 + 40, '900 15px Courier New', '#ff0055');
+  if (state === 'PAUSE') {
+    ctx.fillStyle = '#061119d9'; ctx.fillRect(0, 0, W, H);
+    drawMenuPanel(31, 57, W - 62, 294);
+    drawMenuText('IN PAUSA', W / 2, 86, headingFont(35), menuColors.paper);
+    drawVSButton(55, 120, W - 110, 50, 'RIPRENDI', true, menuColors.gold);
+    drawVSButton(55, 185, W - 110, 50, 'SALVA PARTITA', false, menuColors.cyan);
+    drawVSButton(55, 250, W - 110, 50, 'SALVA ED ESCI', false, menuColors.cyan);
+    drawWrappedText(saveStoryMessage, W / 2, 326, W - 88, 14, labelFont(13), menuColors.cyan);
+    return;
+  }
+
+  if (state === 'gameover' || state === 'VICTORY') {
+    ctx.fillStyle = '#061119ed'; ctx.fillRect(0, 0, W, H);
+    const won = state === 'VICTORY';
+    const top = shortLandscape?.matches ? 24 : 102;
+    drawMenuPanel(24, top, W - 48, 153);
+    drawMenuText(won ? 'VITTORIA!' : 'GAME OVER', W / 2, top + 37, headingFont(39), won ? menuColors.gold : menuColors.coral);
+    if (won) drawMenuText('50 LIVELLI COMPLETATI', W / 2, top + 69, labelFont(14), menuColors.cyan);
+    drawMenuText(`SCORE: ${score}`, W / 2, top + 96, countFont(19), menuColors.paper);
+    drawMenuText(`RECORD: ${hiScore}`, W / 2, top + 123, countFont(14), menuColors.gold);
   }
 }
 
 canvas.addEventListener('pointerdown', e => {
+  if (storyNavigationPending) return;
   getAC();
-  let rect = canvas.getBoundingClientRect();
-  let x = (e.clientX - rect.left) * (CANVAS_W / rect.width), y = (e.clientY - rect.top) * (CANVAS_H / rect.height);
-  if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO', 'VS_WINNER'].includes(state)) { advanceMenuState(); return; }
+  const rect = canvas.getBoundingClientRect();
+  const width = canvas.clientWidth || rect.width;
+  const height = canvas.clientHeight || rect.height;
+  const scale = Math.min(width / CANVAS_W, height / CANVAS_H);
+  const x = (e.clientX - rect.left - (canvas.clientLeft || 0) - (width - CANVAS_W * scale) / 2) / scale;
+  const y = (e.clientY - rect.top - (canvas.clientTop || 0) - (height - CANVAS_H * scale) / 2) / scale;
+  if (x < 0 || y < 0 || x > CANVAS_W || y > CANVAS_H) return;
+  if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO'].includes(state)) { advanceMenuState(); return; }
   if (state === 'MODE_SELECT') {
     const opts = getModeMenuOptions(), bH = opts.length === 3 ? 62 : 74, startY = opts.length === 3 ? 112 : 140;
     const idx = Math.floor((y - startY) / (bH + 14));
     if (idx >= 0 && idx < opts.length && y <= startY + idx * (bH + 14) + bH) { modeMenuIndex = idx; advanceMenuState(); }
     return;
   }
-  if (state === 'VS_MENU') { vsMenuIndex = x < CANVAS_W / 2 ? 0 : 1; advanceMenuState(); return; }
-  if (state === 'VS_JOIN') { if (y >= 240 && y <= 330) advanceMenuState(); return; }
+  if (state === 'VS_MENU') {
+    if (y >= 150 && y <= 224 && ((x >= 28 && x <= 158) || (x >= 180 && x <= 310))) {
+      vsMenuIndex = x < CANVAS_W / 2 ? 0 : 1; advanceMenuState();
+    }
+    return;
+  }
+  if (state === 'VS_JOIN') return;
   if (state === 'VS_LOBBY') {
-    if (y >= 182 && y <= 216 && vsIsHost) {
+    if (x >= 42 && x <= CANVAS_W - 42 && y >= 182 && y <= 216 && vsIsHost) {
       vsRoundsIndex = (vsRoundsIndex + 1) % VS_ROUNDS_OPTIONS.length;
-      sendVSEvent('roster_update', { hostId: vsHostId, players: vsPlayers, vsRoundsIndex });
-    } else if (y >= 78 && y <= 164) {
-      vsCharacterIndex = x < CANVAS_W / 2 ? 0 : 1;
-      const local = vsPlayers[vsClientId]; if (local) { local.character = getVSCharacterKey(); local.ready = false; }
-    } else toggleVSReady();
+      sendVSEvent('rounds', { index: vsRoundsIndex });
+    } else if (y >= 78 && y <= 172) {
+      changeVSCharacter(x < CANVAS_W / 2 ? 0 : 1);
+    } else if (y >= 346 && y <= 395) {
+      if (vsIsHost && x >= 176 && x <= 316) startVSMatch();
+      else if (vsIsHost ? x >= 22 && x <= 162 : x >= 76 && x <= 262) toggleVSReady();
+    }
     return;
   }
-  if (state === 'CHAR_SELECT') {
-    if (x < 60) charSelectIndex = (charSelectIndex - 1 + 2) % 2;
-    else if (x > CANVAS_W - 60) charSelectIndex = (charSelectIndex + 1) % 2;
-    else advanceMenuState();
-    return;
+  if (state === 'ERA_INTRO') { if (x >= (CANVAS_W - 200) / 2 && x <= (CANVAS_W + 200) / 2 && y >= 348 && y <= 394) state = 'playing'; return; }
+  if (state === 'PAUSE' && x >= 55 && x <= CANVAS_W - 55) {
+    if (y >= 120 && y <= 170) state = 'playing';
+    else if (y >= 185 && y <= 235) void saveFromPause();
+    else if (y >= 250 && y <= 300) saveStoryAndExit();
   }
-  if (state === 'ERA_INTRO') { state = 'playing'; return; }
-  if (state === 'playing') { state = 'PAUSE'; return; }
-  if (state === 'PAUSE') { if (y >= 235 && y <= 315) saveStoryAndExit(); else state = 'playing'; }
-  if (state === 'gameover') { state = 'CHAR_SELECT'; return; }
 });
 
 function update() {
   frame++;
   if (shakeTime > 0) shakeTime--;
   if (state === 'VS_PLAYING') { updateVSGame(); return; }
-  if (VS_MENU_STATES.includes(state) || ['COVER', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'PAUSE', 'ERA_INTRO', 'gameover'].includes(state)) return;
+  if (state !== 'playing') return;
+  if (storyHintTicks > 0) storyHintTicks--;
   updatePlayer(); updateEnemies(); updateBombsAndExplosions();
 }
 
 function draw() {
+  const hidePause = !['playing', 'PAUSE'].includes(state);
+  if (btnPauseStory.hidden !== hidePause) btnPauseStory.hidden = hidePause;
+  updateFighterPicker();
   ctx.save();
   if (shakeTime > 0) ctx.translate((Math.random() - 0.5) * shakeMag, (Math.random() - 0.5) * shakeMag);
-  ctx.fillStyle = '#060212'; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.fillStyle = menuColors.ground; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
   if (VS_MENU_STATES.includes(state) || ['COVER', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT'].includes(state)) {
     drawScreens(); ctx.restore(); return;
@@ -1589,7 +2012,7 @@ function draw() {
   if (state === 'VS_PLAYING') { drawVSGame(); ctx.restore(); return; }
 
   drawGameWorld(); drawHUD();
-  if (['ERA_INTRO', 'PAUSE', 'gameover'].includes(state)) drawScreens();
+  if (['ERA_INTRO', 'PAUSE', 'gameover', 'VICTORY'].includes(state)) drawScreens();
   ctx.restore();
 }
 
@@ -1609,3 +2032,8 @@ function loop(timestamp) {
 }
 
 requestAnimationFrame(loop);
+
+ArcadeApi.getSession().then(user => {
+  hiScore = Math.max(hiScore, ArcadeScoreManager.normalizeStats(user.stats).cyberRun);
+}).catch(error => console.warn('Record non disponibile:', error));
+void loadStoryProgress();

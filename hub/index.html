@@ -2,17 +2,9 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 
 <title>Agency Arcade</title>
-
-<script>
-const arcadeHubAllowed = sessionStorage.getItem('arcade_allow_hub') === '1';
-sessionStorage.removeItem('arcade_allow_hub');
-if (!arcadeHubAllowed && localStorage.getItem('arcade_game_pending') !== 'true') {
-  window.location.replace('../index.html');
-}
-</script>
 
 <link rel="icon" type="image/png" href="../assets/icon.png">
 <link rel="apple-touch-icon" href="../assets/icon.png">
@@ -22,17 +14,15 @@ if (!arcadeHubAllowed && localStorage.getItem('arcade_game_pending') !== 'true')
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="../manifest.json">
 
-<script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="../shared/js/supabase-client.js"></script>
+<script src="../shared/vendor/phaser/phaser.min.js"></script>
+<script src="../shared/js/arcade-api.js"></script>
 
 <!-- Gestione Audio Centralizzata (Web Audio API) -->
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
 
-<link rel="stylesheet" href="hub.css">
-<link rel="stylesheet" href="hub-flow.css">
-<script defer src="../shared/js/rotation-lock.js"></script>
+<link rel="stylesheet" href="hub.css?v=3">
+<link rel="stylesheet" href="hub-flow.css?v=3">
 </head>
 
 <body>
@@ -43,29 +33,51 @@ if (!arcadeHubAllowed && localStorage.getItem('arcade_game_pending') !== 'true')
   <div class="loader-bar-bg">
     <div id="loader-bar-fill" class="loader-bar-fill"></div>
   </div>
+  <a class="hub-loader-back" href="../index.html">Torna alla home</a>
 </div>
 
 <div id="game-wrapper">
 
-<div id="top-header-bar">
-<button id="header-user-btn" class="header-btn">
-👤 LOGIN
+<div id="top-header-bar" role="group" aria-label="Comandi dello studio">
+<button id="header-user-btn" class="header-btn" type="button">
+<span class="hub-header-icon hub-header-person" aria-hidden="true"></span>
+<span id="header-user-label" class="hub-header-label">LOGIN</span>
 </button>
 
-<button id="header-score-btn" class="header-btn">
-⚡ 0 PTS
+<button id="header-games-btn" class="header-btn" type="button">
+<span class="hub-header-icon hub-header-arcade" aria-hidden="true"></span>
+<span class="hub-header-label">GIOCHI</span>
+</button>
+
+<button id="header-score-btn" class="header-btn" type="button">
+<span class="hub-header-icon hub-header-bolt" aria-hidden="true">ϟ</span>
+<span id="header-score-label" class="hub-header-label">0 PTS</span>
 </button>
 </div>
 
 <!-- POP-UP RACCONTO STORIA INIZIALE STILE NUVOLETTA (NO EMOJI) -->
 <div id="intro-story-modal" class="auth-overlay" style="display: none; background: rgba(0, 0, 0, 0.85);">
-<div class="auth-box story-box">
-<div class="story-title">ACTING ARCADE</div>
+<div class="auth-box story-box" role="dialog" aria-modal="true" aria-labelledby="story-title">
+<div class="story-title" id="story-title">ACTING ARCADE</div>
 <div class="story-content-card">
-<div id="story-text-container" class="story-text-body"></div>
+<div id="story-text-container" class="story-text-body" aria-live="polite" aria-atomic="true"></div>
 </div>
-<div class="story-step-indicator" id="story-step-dots"></div>
-<button id="story-next-btn" class="story-btn">AVANTI</button>
+<div class="story-pagination">
+<div id="story-step-dots" class="story-step-indicator" aria-hidden="true"></div>
+<span id="story-progress" class="story-progress"></span>
+</div>
+<button id="story-next-btn" class="story-btn" type="button">AVANTI</button>
+</div>
+</div>
+
+<div id="quick-games-modal" class="flow-overlay" hidden>
+<div class="flow-card" role="dialog" aria-modal="true" aria-labelledby="quick-games-title">
+<h2 id="quick-games-title">Scegli un gioco</h2>
+<button type="button" class="flow-secondary" data-arcade-url="../games/feedback-invaders/index.html">Feedback Invaders</button>
+<button type="button" class="flow-secondary" data-arcade-url="../games/file-bomber/index.html">File Bomber</button>
+<button type="button" class="flow-secondary" data-arcade-url="../games/pixel-punch/index.html">Pixel Punch</button>
+<button type="button" class="flow-secondary" data-arcade-url="../games/deadline-drive/index.html">Deadline Drive</button>
+<button type="button" id="close-quick-games" class="flow-primary">Torna allo studio</button>
 </div>
 </div>
 
@@ -84,12 +96,10 @@ if (!arcadeHubAllowed && localStorage.getItem('arcade_game_pending') !== 'true')
 </div>
 <button id="toggle-edit-btn" class="profile-edit-toggle">MODIFICA</button>
 <div id="edit-profile-box" class="edit-profile-box" style="display:none;">
-<label class="edit-subtitle" for="edit-nickname-input">NICKNAME</label>
-<input type="text" id="edit-nickname-input" class="profile-edit-input" maxlength="18">
+<label class="edit-subtitle" for="edit-name-input">NOME</label>
+<input type="text" id="edit-name-input" class="profile-edit-input" autocomplete="given-name" maxlength="18">
 <label class="edit-subtitle" for="edit-email-input">MAIL DI ACCESSO</label>
-<input type="text" id="edit-email-input" class="profile-edit-input" autocapitalize="none">
-<label class="edit-subtitle" for="edit-email-confirm-input">CONFERMA MAIL</label>
-<input type="text" id="edit-email-confirm-input" class="profile-edit-input" autocapitalize="none">
+<input type="email" id="edit-email-input" class="profile-edit-input" autocomplete="email" autocapitalize="none" required>
 <label class="edit-subtitle" for="edit-role-select">RUOLO</label>
 <select id="edit-role-select" class="profile-edit-input"></select>
 <label class="edit-subtitle" for="edit-activity-select">ATTIVITÀ</label>
@@ -111,6 +121,7 @@ if (!arcadeHubAllowed && localStorage.getItem('arcade_game_pending') !== 'true')
 <img src="../games/feedback-invaders/assets/copertina.png" class="cart-cover" alt="Invaders">
 <div class="cart-title">INVADERS</div>
 <div class="cart-score" id="stat-invaders">0 PTS</div>
+<div class="cart-score" id="stat-invaders-endless" hidden></div>
 </div>
 <div class="game-cartridge">
 <img src="../games/file-bomber/assets/copertina.png" class="cart-cover" alt="File Bomber">
@@ -133,7 +144,7 @@ if (!arcadeHubAllowed && localStorage.getItem('arcade_game_pending') !== 'true')
 <section id="profile-panel-printer" class="profile-tab-panel">
 <div class="saved-advice-card">
   <div class="saved-advice-summary">
-    <span id="saved-advice-status">NESSUN CONSIGLIO CONSERVATO</span>
+    <span id="saved-advice-status" role="status">NESSUN CONSIGLIO CONSERVATO</span>
     <span id="saved-advice-count">0</span>
   </div>
   <button id="toggle-advice-archive-btn" class="saved-advice-btn">APRI L'ARCHIVIO</button>
@@ -148,6 +159,7 @@ TORNA AL GIOCO
 <button id="profile-logout-btn" class="auth-btn" style="background:#550022; margin-top:6px;">
 LOGOUT / CAMBIA UTENTE
 </button>
+<p id="profile-logout-error" class="flow-error" role="status" hidden></p>
 
 </div>
 </div>
@@ -161,7 +173,10 @@ LOGOUT / CAMBIA UTENTE
 
 <div class="tab-selector">
 <button class="tab-btn active" id="tab-feedbackInvaders" onclick="switchLBTab('feedbackInvaders')">
-INVADERS
+INVADERS · STORIA
+</button>
+<button class="tab-btn" id="tab-feedbackInvadersEndless" onclick="switchLBTab('feedbackInvadersEndless')">
+INVADERS · INFINITA
 </button>
 <button class="tab-btn" id="tab-cyberRun" onclick="switchLBTab('cyberRun')">
 BOMBER
@@ -217,49 +232,84 @@ const PROFILE_ACTIVITIES = [
 ];
 let selectedAvatarForEdit = "";
 
-// LOGICA POPUP STORIA INIZIALE A TUTTO SCHERMO
+const quickGames = document.getElementById('quick-games-modal');
+const gamesButton = document.getElementById('header-games-btn');
+const introModal = document.getElementById('intro-story-modal');
+const storyNext = document.getElementById('story-next-btn');
+const hubControls = document.getElementById('top-header-bar');
+document.body.append(quickGames, introModal, document.getElementById('profile-modal'), document.getElementById('leaderboard-modal'));
+const returningFromGame = sessionStorage.getItem('arcade_game_pending') === 'true' || localStorage.getItem('arcade_game_pending') === 'true';
+
 const STORY_STEPS = [
-"È una giornata come tutte le altre qua in ACTING OUT.",
-"Video da montare, grafiche da chiudere, consegne che incombono.",
-"Ma oggi c’è qualcosa di diverso.",
-"Da qualche parte nello studio sono comparsi quattro cabinati.",
-"E a quanto pare… qualcuno ha già iniziato a fare sul serio con i punteggi.",
-"Il lavoro può aspettare... ... ...  La classifica no."
+  'È una giornata come tutte le altre qua in ACTING OUT.',
+  'Video da montare, grafiche da chiudere, consegne che incombono.',
+  'Ma oggi c’è qualcosa di diverso.',
+  'Da qualche parte nello studio sono comparsi quattro cabinati.',
+  'E a quanto pare… qualcuno ha già iniziato a fare sul serio con i punteggi.',
+  'Il lavoro può aspettare... ... ...  La classifica no.'
 ];
 let currentStoryIndex = 0;
 
-function openIntroStoryModal() {
-currentStoryIndex = 0;
-renderStoryStep();
-document.getElementById('intro-story-modal').style.display = 'flex';
-}
-
 function renderStoryStep() {
-const textEl = document.getElementById('story-text-container');
-const dotsEl = document.getElementById('story-step-dots');
-const btnEl = document.getElementById('story-next-btn');
-
-textEl.innerText = STORY_STEPS[currentStoryIndex];
-
-dotsEl.innerHTML = STORY_STEPS.map((_, i) => 
-`<span class="story-dot ${i === currentStoryIndex ? 'active' : ''}"></span>`
-).join('');
-
-if (currentStoryIndex === STORY_STEPS.length - 1) {
-btnEl.innerText = "ENTRA NELLO STUDIO"; // Senza emoji
-} else {
-btnEl.innerText = "AVANTI"; // Senza emoji
+  document.getElementById('story-text-container').textContent = STORY_STEPS[currentStoryIndex];
+  document.getElementById('story-step-dots').innerHTML = STORY_STEPS.map((_, index) =>
+    `<span class="story-dot${index === currentStoryIndex ? ' active' : ''}"></span>`).join('');
+  document.getElementById('story-progress').textContent = `${currentStoryIndex + 1} / ${STORY_STEPS.length}`;
+  storyNext.textContent = currentStoryIndex === STORY_STEPS.length - 1 ? 'ENTRA NELLO STUDIO' : 'AVANTI';
 }
+function openIntroStoryModal() {
+  currentStoryIndex = 0;
+  renderStoryStep();
+  hubControls.inert = true;
+  introModal.style.display = 'flex';
+  storyNext.focus({ preventScroll: true });
 }
-
-document.getElementById('story-next-btn').addEventListener('click', () => {
-if (currentStoryIndex < STORY_STEPS.length - 1) {
-currentStoryIndex++;
-renderStoryStep();
-} else {
-localStorage.setItem('arcade_hub_intro_seen', 'true');
-document.getElementById('intro-story-modal').style.display = 'none';
+function closeIntro() {
+  localStorage.setItem('arcade_hub_intro_seen', 'true');
+  introModal.style.display = 'none';
+  hubControls.inert = false;
+  gamesButton.focus({ preventScroll: true });
 }
+function openQuickGames() {
+  hubControls.inert = true;
+  quickGames.hidden = false;
+  quickGames.querySelector('[data-arcade-url]').focus();
+}
+function closeQuickGames() {
+  quickGames.hidden = true;
+  hubControls.inert = false;
+  gamesButton.focus();
+}
+function launchArcadeGame(url) {
+  sessionStorage.removeItem('arcade_signup_after_game');
+  sessionStorage.setItem('arcade_game_pending', 'true');
+  window.location.replace(url);
+}
+gamesButton.addEventListener('click', openQuickGames);
+storyNext.addEventListener('click', () => {
+  if (currentStoryIndex === STORY_STEPS.length - 1) closeIntro();
+  else {
+    currentStoryIndex++;
+    renderStoryStep();
+  }
+});
+introModal.addEventListener('keydown', event => {
+  if (event.key === 'Tab') {
+    event.preventDefault();
+    storyNext.focus();
+  }
+});
+document.getElementById('close-quick-games').addEventListener('click', closeQuickGames);
+quickGames.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeQuickGames();
+  if (event.key !== 'Tab') return;
+  const buttons = Array.from(quickGames.querySelectorAll('button'));
+  const index = buttons.indexOf(document.activeElement);
+  event.preventDefault();
+  buttons[(index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus();
+});
+quickGames.querySelectorAll('[data-arcade-url]').forEach(button => {
+  button.addEventListener('click', () => launchArcadeGame(button.dataset.arcadeUrl));
 });
 
 class GreenKeyPipeline extends Phaser.Renderer.WebGL.Pipelines.SinglePipeline {
@@ -292,88 +342,27 @@ gl_FragColor = texColor * outTint;
 }
 }
 
-class AuthManager {
-  constructor() {
-    this.currentUser = null;
-    this.init();
-  }
-
-  init() {
-    const savedUser = localStorage.getItem('arcade_current_user');
-    if (savedUser) {
-      this.currentUser = JSON.parse(savedUser);
-      if (!this.currentUser.stats) this.currentUser.stats = {};
-      this.syncWithSupabase();
-    } else {
-      window.location.replace('../index.html');
-    }
-  }
-
-  async syncWithSupabase() {
-    if (!this.currentUser || !this.currentUser.username || this.currentUser.username.startsWith("GUEST_")) return;
-    if (!supabaseClient) return;
-
-    try {
-      let query = supabaseClient.from('profiles').select('*');
-      query = this.currentUser.id ? query.eq('user_id', this.currentUser.id) : query.eq('username', this.currentUser.username);
-      let { data, error } = await query.maybeSingle();
-
-      if (data && !error) {
-        this.currentUser.avatar = data.avatar || this.currentUser.avatar;
-        this.currentUser.username = data.username || this.currentUser.username;
-        this.currentUser.email = data.login_email || this.currentUser.email;
-        this.currentUser.role = data.role || this.currentUser.role;
-        this.currentUser.activity = data.activity || this.currentUser.activity;
-        this.currentUser.stats = data.stats || this.currentUser.stats;
-
-        localStorage.setItem('arcade_current_user', JSON.stringify(this.currentUser));
-        updateHeaderDOM();
-      }
-    } catch (e) {
-      console.warn("Impossibile sincronizzare Supabase live:", e);
-    }
-  }
-
-  logout() {
-    localStorage.removeItem('arcade_current_user');
-    window.location.replace('../index.html');
+async function loadHubSession() {
+  try {
+    const user = await ArcadeApi.getSession();
+    updateHeaderDOM();
+    return user;
+  } catch (error) {
+    console.warn('Sessione Arcade non disponibile:', error.message);
+    return null;
   }
 }
 
-const auth = new AuthManager();
+const hubSession = loadHubSession();
+window.addEventListener('online', loadHubSession);
 
 function getAdviceDayKey() {
 return new Date().toLocaleDateString('sv-SE');
 }
 
-function getAdviceStorageKey() {
-const username = auth.currentUser?.username || 'guest';
-return `arcade_saved_advice_${encodeURIComponent(username)}`;
-}
-
-function getSavedAdviceArchive() {
-try {
-  const saved = JSON.parse(localStorage.getItem(getAdviceStorageKey()) || '[]');
-  return Array.isArray(saved) ? saved : [];
-} catch (_error) {
-  return [];
-}
-}
-
-function getTodaySavedAdvice() {
-const today = getAdviceDayKey();
-return getSavedAdviceArchive().find(item => item.date === today) || null;
-}
-
-function saveDailyAdvice(text) {
-const archive = getSavedAdviceArchive();
-const today = getAdviceDayKey();
-const existing = archive.find(item => item.date === today);
-if (existing) return existing;
-
-const entry = { date: today, text };
-archive.unshift(entry);
-localStorage.setItem(getAdviceStorageKey(), JSON.stringify(archive));
+async function saveDailyAdvice(text, date) {
+const user = await ArcadeApi.getSession();
+const { entry } = await ArcadeApi.request('advice-save', { date, text, expectedUserId: user.id });
 return entry;
 }
 
@@ -382,13 +371,33 @@ const parts = String(dateValue).split('-');
 return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateValue;
 }
 
-function renderSavedAdviceArchive() {
-const archive = getSavedAdviceArchive();
-const todayAdvice = getTodaySavedAdvice();
+let adviceArchiveRequest;
+
+async function loadSavedAdviceArchive() {
+const user = ArcadeApi.getUser();
 const status = document.getElementById('saved-advice-status');
 const count = document.getElementById('saved-advice-count');
 const list = document.getElementById('saved-advice-archive');
-if (!status || !count || !list) return;
+adviceArchiveRequest?.abort();
+const request = new AbortController();
+adviceArchiveRequest = request;
+status.textContent = 'CARICAMENTO ARCHIVIO…';
+count.textContent = '—';
+list.replaceChildren();
+try {
+  const { entries } = await ArcadeApi.request('advice-list', { expectedUserId: user.id }, { signal: request.signal });
+  if (!request.signal.aborted && ArcadeApi.getUser()?.id === user.id) renderSavedAdviceArchive(entries);
+} catch (error) {
+  if (!request.signal.aborted) status.textContent = 'ARCHIVIO NON DISPONIBILE. RIPROVA TRA POCO.';
+}
+}
+
+function renderSavedAdviceArchive(archive) {
+const today = getAdviceDayKey();
+const todayAdvice = archive.some(item => item.date === today);
+const status = document.getElementById('saved-advice-status');
+const count = document.getElementById('saved-advice-count');
+const list = document.getElementById('saved-advice-archive');
 
 status.textContent = todayAdvice ? 'CONSIGLIO DI OGGI CONSERVATO ✓' : 'OGGI LA STAMPANTE TI ASPETTA';
 count.textContent = String(archive.length);
@@ -417,30 +426,16 @@ archive.forEach(item => {
 }
 
 function updateHeaderDOM() {
-const userBtn = document.getElementById('header-user-btn');
-const scoreBtn = document.getElementById('header-score-btn');
-
-if (auth.currentUser && auth.currentUser.username) {
-userBtn.innerText = "👤 " + auth.currentUser.username;
-} else {
-userBtn.innerText = "👤 LOGIN";
+const userLabel = document.getElementById('header-user-label');
+const scoreLabel = document.getElementById('header-score-label');
+const user = ArcadeApi.getUser();
+userLabel.textContent = user?.account ? user.username : 'LOGIN';
+const stats = user?.stats || {};
+const totalPts = (stats.feedbackInvaders || 0) + (stats.cyberRun || 0) + (stats.pixelPunch || 0) + (stats.deadlineDrive || 0);
+scoreLabel.textContent = `${totalPts.toLocaleString()} PTS`;
 }
 
-if (auth.currentUser && auth.currentUser.stats) {
-let s = auth.currentUser.stats;
-let totalPts = (s.feedbackInvaders || 0) + (s.cyberRun || 0) + (s.pixelPunch || 0) + (s.deadlineDrive || 0);
-scoreBtn.innerText = "⚡ " + totalPts.toLocaleString() + " PTS";
-}
-}
-
-document.getElementById('header-user-btn').addEventListener('click', () => {
-if (!auth.currentUser) window.location.replace('../index.html');
-else openProfileModal();
-});
-
-document.getElementById('header-score-btn').addEventListener('click', () => {
-openProfileModal();
-});
+const VIGLIANI_TEXT_OFFSET_X = 70;
 
 class MainHub extends Phaser.Scene {
 constructor() {
@@ -472,9 +467,20 @@ const playerSkins = [
 'tommi.png', 'tobi.png'
 ];
 
-const selectedSkin = playerSkins.includes(localStorage.getItem('arcade_hub_character')) ? localStorage.getItem('arcade_hub_character') : 'tommi.png';
+const user = ArcadeApi.getUser();
+const preferredSkin = localStorage.getItem('arcade_hub_character') || user?.character;
+const selectedSkin = playerSkins.includes(preferredSkin) ? preferredSkin : 'tommi.png';
 this.selectedSkin = selectedSkin;
-const squarePlayerSheets = new Set(['iris.png', 'rabe.png', 'laura.png', 'guido.png']);
+const squarePlayerScales = {
+  'iris.png': 0.315,
+  'rabe.png': 0.38556,
+  'laura.png': 0.357,
+  'guido.png': 0.370734,
+  // Mantiene l'altezza visiva dei personaggi con i nuovi fotogrammi quadrati.
+  'bretto.png': 0.37,
+  'tobi.png': 0.325
+};
+const squarePlayerScale = squarePlayerScales[selectedSkin];
 const playerDisplayNames = {
   'tommi.png': 'Tommaso', 'giampa.png': 'Giampaolo', 'bretto.png': 'Paolo',
   'dave.png': 'Davide', 'tobi.png': 'Tobias', 'rabe.png': 'Luca',
@@ -484,8 +490,8 @@ const playerDisplayNames = {
 this.playerName = playerDisplayNames[selectedSkin];
 localStorage.setItem('arcade_hub_character_name', this.playerName);
 
-this.playerSpriteScale = selectedSkin === 'iris.png' ? 0.315 : (selectedSkin === 'laura.png' ? 0.357 : (selectedSkin === 'rabe.png' ? 0.38556 : (selectedSkin === 'guido.png' ? 0.370734 : 0.18)));
-this.load.spritesheet('player', '../assets/hub/player/' + selectedSkin, squarePlayerSheets.has(selectedSkin)
+this.playerSpriteScale = squarePlayerScale ?? 0.18;
+this.load.spritesheet('player', '../assets/hub/player/' + selectedSkin, squarePlayerScale !== undefined
   ? { frameWidth: 512, frameHeight: 512 }
   : { frameWidth: 755, frameHeight: 1120 });
 
@@ -605,7 +611,7 @@ if (!isFirstHubTime && !isNaN(savedX) && savedX > 0) {
   localStorage.setItem('arcade_player_x', '278');
 }
 
-const playerYOffset = this.selectedSkin === 'iris.png' ? -4 : (this.selectedSkin === 'guido.png' ? -4 : 0);
+const playerYOffset = { 'iris.png': -4, 'guido.png': -4, 'tobi.png': -3 }[this.selectedSkin] ?? 0;
 this.player = this.physics.add.sprite(startX, floorY + playerYOffset, 'player');
 this.player.setOrigin(0.5, 1).setScale(this.playerSpriteScale).setDepth(20).setCollideWorldBounds(false);
 this.player.play('idle');
@@ -623,13 +629,11 @@ repeat: -1,
 ease: 'Sine.easeInOut'
 });
 
-auth.syncWithSupabase();
-
 this.cabinets = [
-{ x: 1290, y: cabY, badgeX: 1296, badgeY: this.cabBadgeY, title: "FEEDBACK INVADERS", key: "feedbackInvaders", type: "game", url: "../games/feedback-invaders/index.html" },
-{ x: 1414, y: cabY, badgeX: 1421, badgeY: this.cabBadgeY, title: "FILE BOMBER", key: "cyberRun", type: "game", url: "../games/file-bomber/index.html" },
-{ x: 1538, y: cabY, badgeX: 1542, badgeY: this.cabBadgeY, title: "PIXEL PUNCH", key: "pixelPunch", type: "game", url: "../games/pixel-punch/index.html" },
-{ x: 1670, y: cabY, badgeX: 1662, badgeY: this.cabBadgeY, title: "DEADLINE DRIVE", key: "deadlineDrive", type: "game", url: "../games/deadline-drive/index.html" },
+{ x: 1290, y: cabY, badgeX: 1306, badgeY: this.cabBadgeY, title: "FEEDBACK INVADERS", key: "feedbackInvaders", type: "game", url: "../games/feedback-invaders/index.html" },
+{ x: 1414, y: cabY, badgeX: 1417, badgeY: this.cabBadgeY, title: "FILE BOMBER", key: "cyberRun", type: "game", url: "../games/file-bomber/index.html" },
+{ x: 1538, y: cabY, badgeX: 1536, badgeY: this.cabBadgeY, title: "PIXEL PUNCH", key: "pixelPunch", type: "game", url: "../games/pixel-punch/index.html" },
+{ x: 1670, y: cabY, badgeX: 1658, badgeY: this.cabBadgeY, title: "DEADLINE DRIVE", key: "deadlineDrive", type: "game", url: "../games/deadline-drive/index.html" },
 { x: 2460, y: cabY, badgeX: 2460, badgeY: this.cabBadgeY, title: "CLASSIFICHE MONDIALI", key: "leaderboard", type: "leaderboard", url: null }
 ];
 
@@ -644,9 +648,16 @@ this.cabinetSprites.push(sprite);
 this.infoBox = this.add.container(0, 0).setDepth(80);
 this.boxBg = this.add.graphics();
 
-this.boxTitleText = this.add.text(0, 0, "", { font: "bold 12px monospace", fill: "#ffff00", align: "center" }).setOrigin(0.5);
-this.boxRecordText = this.add.text(0, 0, "", { font: "bold 10px monospace", fill: "#00f3ff", align: "center" }).setOrigin(0.5);
-this.boxActionText = this.add.text(0, 0, "", { font: "900 11px monospace", fill: "#ff0055", align: "center" }).setOrigin(0.5);
+this.boxTitleText = this.add.text(0, 0, "", {
+  fontFamily: '"Barlow Condensed", "Arial Narrow", sans-serif',
+  fontStyle: '800', fontSize: '20px', color: '#10293a'
+}).setOrigin(0.5);
+const promptStyle = {
+  fontFamily: '"Atkinson Hyperlegible Next", sans-serif',
+  fontStyle: '700', fontSize: '13px'
+};
+this.boxRecordText = this.add.text(0, 0, "", { ...promptStyle, color: '#425b68' }).setOrigin(0.5);
+this.boxActionText = this.add.text(0, 0, "", { ...promptStyle, color: '#194944' }).setOrigin(0.5);
 
 this.infoBox.add([this.boxBg, this.boxTitleText, this.boxRecordText, this.boxActionText]);
 this.infoBox.setVisible(false);
@@ -654,12 +665,22 @@ this.infoBox.setVisible(false);
 this.createDialogueSystem();
 
 // Una copia del fondale su entrambi i lati rende invisibile il raccordo.
-this.cameras.main.setBounds(-worldWidth, 0, worldWidth * 3, vHeight);
-this.cameras.main.startFollow(this.player, true, 0.1, 0.1);
+const camera = this.cameras.main;
+camera.setBounds(-worldWidth, 0, worldWidth * 3, vHeight);
+camera.startFollow(this.player, true, 0.1, 0.1);
+camera.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, () => {
+  if (!this.infoBox.visible) return;
+  const inset = this.infoBox.width / 2 + 8;
+  const { x } = this.infoBox;
+  this.infoBox.setVisible(x >= camera.worldView.left + inset && x <= camera.worldView.right - inset);
+});
 
-this.cursors = this.input.keyboard.createCursorKeys();
-this.keyEnter = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER);
-this.keyEsc = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+this.cursors = {
+left: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT, false),
+right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT, false)
+};
+this.keyEnter = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER, false);
+this.keyEsc = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC, false);
 
 this.setupTouchControls(vWidth, vHeight);
 
@@ -669,57 +690,70 @@ this.time.delayedCall(600, () => {
   if (loader) loader.style.display = 'none';
 
   // SE È IL PRIMO INGRESSO, APRE SUBITO LA MODALE RACCONTO A TUTTO SCHERMO
-  if (isFirstHubTime) {
+  if (isFirstHubTime && !returningFromGame) {
     openIntroStoryModal();
+  } else if (returningFromGame) {
+    localStorage.setItem('arcade_hub_intro_seen', 'true');
   }
 });
 }
 
 showInfoCard(x, y, title, recordText, actionText) {
-this.infoBox.setPosition(x, y);
-this.boxTitleText.setText(title);
-this.boxRecordText.setText(recordText || "");
-this.boxActionText.setText(actionText);
+  this.boxTitleText.setText(title);
+  this.boxRecordText.setText(recordText || '').setVisible(Boolean(recordText));
+  this.boxActionText.setText(actionText);
 
-this.boxBg.clear();
-if (recordText) {
-this.boxBg.fillStyle(0x050515, 0.95);
-this.boxBg.lineStyle(2, 0xff0055, 1);
-this.boxBg.fillRoundedRect(-105, -36, 210, 72, 12);
-this.boxBg.strokeRoundedRect(-105, -36, 210, 72, 12);
+  const padding = 10;
+  const gap = 9;
+  const actionWidth = this.boxActionText.width + 14;
+  const singleRowWidth = this.boxTitleText.width + gap + actionWidth;
+  const stacked = Boolean(recordText) || singleRowWidth > 218;
+  const width = 2 * padding + (stacked
+    ? Math.max(this.boxTitleText.width, this.boxRecordText.width, actionWidth)
+    : singleRowWidth);
+  const height = recordText ? 66 : stacked ? 54 : 38;
+  const left = -width / 2;
+  const top = -height / 2;
+  const bottom = height / 2;
+  const rowLeft = left + padding;
+  const titleX = stacked ? 0 : rowLeft + this.boxTitleText.width / 2;
+  const actionX = stacked ? -actionWidth / 2 : rowLeft + this.boxTitleText.width + gap;
+  const actionY = recordText ? 18 : stacked ? 12 : 0;
 
-this.boxBg.lineStyle(1, 0xff0055, 0.35);
-this.boxBg.lineBetween(-90, 8, 90, 8);
+  this.infoBox.setPosition(x, y);
+  this.boxTitleText.setPosition(titleX, recordText ? -19 : stacked ? -12 : 0);
+  this.boxRecordText.setPosition(0, 0);
+  this.boxActionText.setPosition(actionX + actionWidth / 2, actionY);
 
-this.boxTitleText.setPosition(0, -21);
-this.boxRecordText.setPosition(0, -5);
-this.boxRecordText.setVisible(true);
-this.boxActionText.setPosition(0, 20);
+  this.boxBg.clear();
+  this.boxBg.fillStyle(0x0b2637, 0.24);
+  this.boxBg.fillRoundedRect(left, top + 2, width, height, 8);
+  this.boxBg.fillStyle(0xf5f2e7);
+  this.boxBg.fillRoundedRect(left, top, width, height, 8);
+  this.boxBg.lineStyle(1, 0x466776);
+  this.boxBg.strokeRoundedRect(left, top, width, height, 8);
+  this.boxBg.fillTriangle(-7, bottom - 1, 7, bottom - 1, 0, bottom + 6);
+  this.boxBg.lineBetween(-6, bottom, 0, bottom + 6);
+  this.boxBg.lineBetween(0, bottom + 6, 6, bottom);
+  this.boxBg.fillStyle(0xd5e9e1);
+  this.boxBg.fillRoundedRect(actionX, actionY - 10, actionWidth, 20, 5);
 
-this.infoBox.setSize(210, 72);
-this.infoBox.setInteractive(new Phaser.Geom.Rectangle(-105, -36, 210, 72), Phaser.Geom.Rectangle.Contains);
-} else {
-this.boxBg.fillStyle(0x050515, 0.95);
-this.boxBg.lineStyle(2, 0xff0055, 1);
-this.boxBg.fillRoundedRect(-95, -24, 190, 48, 10);
-this.boxBg.strokeRoundedRect(-95, -24, 190, 48, 10);
-
-this.boxTitleText.setPosition(0, -10);
-this.boxRecordText.setVisible(false);
-this.boxActionText.setPosition(0, 10);
-
-this.infoBox.setSize(190, 48);
-this.infoBox.setInteractive(new Phaser.Geom.Rectangle(-95, -24, 190, 48), Phaser.Geom.Rectangle.Contains);
-}
-
-this.infoBox.setVisible(true);
+  this.infoBox.setSize(width, height);
+  this.infoBox.setVisible(true);
+  this.actionAura.setVisible(true);
 }
 
 createDialogueSystem() {
 this.dialogueContainer = this.add.container(0, 0).setDepth(160);
 this.dialogueBg = this.add.graphics();
-this.dialogueText = this.add.text(0, 0, "", { font: "bold 14px monospace", fill: "#0b0c10", align: "center", wordWrap: { width: 190 } }).setOrigin(0.5);
-this.dialoguePrompt = this.add.text(0, 0, "► TAP", { font: "bold 12px monospace", fill: "#ff0055" }).setOrigin(0.5);
+this.dialogueText = this.add.text(0, 0, "", {
+  fontFamily: '"Atkinson Hyperlegible Next", sans-serif',
+  fontStyle: '700', fontSize: '15px', color: '#081c2c', align: 'center', wordWrap: { width: 186 }
+}).setOrigin(0.5);
+this.dialoguePrompt = this.add.text(0, 0, "► TAP", {
+  fontFamily: '"Barlow Condensed", "Arial Narrow", sans-serif',
+  fontStyle: '800', fontSize: '13px', color: '#215f66'
+}).setOrigin(0.5);
 
 this.dialogueContainer.add([this.dialogueBg, this.dialogueText, this.dialoguePrompt]);
 this.dialogueContainer.setVisible(false);
@@ -738,8 +772,8 @@ this.npcLines = [];
 
 drawSpeechBubble(width, height) {
 this.dialogueBg.clear();
-this.dialogueBg.fillStyle(0xffffff, 0.98);
-this.dialogueBg.lineStyle(3, 0xff0055, 1);
+this.dialogueBg.fillStyle(0xf5faf2, 0.98);
+this.dialogueBg.lineStyle(2, 0x496475, 1);
 this.dialogueBg.fillRoundedRect(-width / 2, -height / 2, width, height, 14);
 this.dialogueBg.strokeRoundedRect(-width / 2, -height / 2, width, height, 14);
 this.dialogueBg.beginPath();
@@ -841,7 +875,7 @@ targetY = this.raffa.y;
 targetX = this.scintu.x;
 targetY = this.scintu.y;
 } else if (this.activeSpeaker === 'vigliani') {
-targetX = this.vigliani.x +55;
+targetX = this.vigliani.x + VIGLIANI_TEXT_OFFSET_X;
 targetY = this.vigliani.y;
 }
 
@@ -886,28 +920,31 @@ for (let i = 0; i < 9; i++) {
 }
 }
 
-useAdvicePrinter() {
+async useAdvicePrinter() {
 if (this.isPrinterBusy || this.isAdviceOpen || this.isDialogueOpen) return;
-const existingAdvice = getTodaySavedAdvice();
 const predictions = window.PRINTER_PREDICTIONS || ['Oggi sarà una giornata.'];
-const dailyAdvice = existingAdvice || saveDailyAdvice(Phaser.Math.RND.pick(predictions));
-this.pendingAdvicePrediction = dailyAdvice.text;
 this.isPrinterBusy = true;
 this.infoBox.setVisible(false);
 this.player.setVelocityX(0);
 this.player.play('idle', true);
 this.playPrinterSound();
 this.advicePrinter.play('advice_printer_print', true);
-
-this.time.delayedCall(760, () => {
+const printAnimation = new Promise(resolve => this.time.delayedCall(760, resolve));
+try {
+  const [entry] = await Promise.all([
+    saveDailyAdvice(Phaser.Math.RND.pick(predictions), getAdviceDayKey()),
+    printAnimation
+  ]);
+  this.showAdviceSheet(entry.text);
+} catch (error) {
+  await printAnimation;
+  alert('La stampante non è disponibile. Riprova tra poco.');
+} finally {
   this.isPrinterBusy = false;
-  this.showAdviceSheet(this.pendingAdvicePrediction);
-  this.pendingAdvicePrediction = null;
-});
+}
 }
 
 showAdviceSheet(prediction) {
-prediction = prediction || getTodaySavedAdvice()?.text || 'Oggi sarà una giornata.';
 this.isAdviceOpen = true;
 
 this.adviceOverlay = this.add.container(180, 330).setScrollFactor(0).setDepth(400);
@@ -1003,84 +1040,89 @@ this.tweens.add({
 }
 
 setupTouchControls(width, height) {
-this.isMovingLeft = false;
-this.isMovingRight = false;
+  this.isMovingLeft = false;
+  this.isMovingRight = false;
 
-let controlDeck = this.add.container(0, 0).setScrollFactor(0).setDepth(100);
+  const deckTop = height - 125;
+  const deckHeight = 88;
+  const buttonY = deckTop + deckHeight / 2;
+  const deck = this.add.graphics().setScrollFactor(0).setDepth(100);
+  deck.fillStyle(0x000e19, 0.55);
+  deck.fillRoundedRect(12, deckTop + 4, width - 24, deckHeight, 16);
+  deck.fillStyle(0x081c2c, 0.94);
+  deck.fillRoundedRect(12, deckTop, width - 24, deckHeight, 16);
+  deck.lineStyle(1, 0x496475, 1);
+  deck.strokeRoundedRect(12, deckTop, width - 24, deckHeight, 16);
 
-let raiseY = 25;
+  const createDirectionButton = (x, direction, onPress) => {
+    const key = this.add.container(x, buttonY).setScrollFactor(0).setDepth(102);
+    const face = this.add.graphics();
 
-let deckBg = this.add.graphics();
-deckBg.fillStyle(0x060612, 0.94);
-deckBg.fillRoundedRect(10, height - 98 - raiseY, width - 20, 86, 20);
-deckBg.lineStyle(2, 0xff0055, 0.8);
-deckBg.strokeRoundedRect(10, height - 98 - raiseY, width - 20, 86, 20);
+    const drawKey = pressed => {
+      const top = pressed ? -25 : -28;
+      const centerY = pressed ? 3 : 0;
+      face.clear();
+      face.fillStyle(0x000e19);
+      face.fillRoundedRect(-29, -25, 58, 56, 10);
+      face.fillStyle(pressed ? 0x72d6cf : 0x102b3c);
+      face.fillRoundedRect(-29, top, 58, 56, 10);
+      face.lineStyle(1.5, pressed ? 0x72d6cf : 0x496475);
+      face.strokeRoundedRect(-29, top, 58, 56, 10);
+      face.lineStyle(3, pressed ? 0x081c2c : 0xf5faf2);
+      face.beginPath();
+      face.moveTo(-5 * direction, centerY - 9);
+      face.lineTo(5 * direction, centerY);
+      face.lineTo(-5 * direction, centerY + 9);
+      face.strokePath();
+    };
 
-let btnY = height - 55 - raiseY;
+    key.add(face);
+    key.setInteractive(new Phaser.Geom.Rectangle(-31, -34, 62, 68), Phaser.Geom.Rectangle.Contains);
+    drawKey(false);
 
-const createDPadBtn = (x, y, label, onPress) => {
-let container = this.add.container(x, y).setScrollFactor(0).setDepth(102);
-let g = this.add.graphics();
-g.fillStyle(0x101528, 0.95);
-g.lineStyle(2, 0xff0055, 1);
-g.fillRoundedRect(-28, -26, 56, 52, 12);
-g.strokeRoundedRect(-28, -26, 56, 52, 12);
+    const setPressed = pressed => {
+      drawKey(pressed);
+      onPress(pressed);
+    };
+    key.on('pointerdown', () => setPressed(true));
+    key.on('pointerup', () => setPressed(false));
+    key.on('pointerout', () => setPressed(false));
+  };
 
-let txt = this.add.text(0, 0, label, { font: "bold 22px monospace", fill: "#ff0055" }).setOrigin(0.5);
+  createDirectionButton(55, -1, pressed => { this.isMovingLeft = pressed; });
+  createDirectionButton(125, 1, pressed => { this.isMovingRight = pressed; });
 
-container.add([g, txt]);
-container.setInteractive(new Phaser.Geom.Rectangle(-28, -26, 56, 52), Phaser.Geom.Rectangle.Contains);
+  const action = this.add.container(width - 61, buttonY).setScrollFactor(0).setDepth(102);
+  this.actionAura = this.add.graphics().setVisible(false);
+  this.actionAura.lineStyle(1.5, 0xf4a1a0, 0.9);
+  this.actionAura.strokeCircle(0, 1, 35);
+  const face = this.add.graphics();
+  const label = this.add.text(0, 0, 'VAI', {
+    fontFamily: '"Barlow Condensed", "Arial Narrow", sans-serif',
+    fontStyle: '800', fontSize: '21px', color: '#081c2c'
+  }).setOrigin(0.5);
 
-container.on('pointerdown', () => {
-container.setScale(0.88);
-onPress(true);
-});
+  const drawAction = pressed => {
+    const centerY = pressed ? 3 : 0;
+    face.clear();
+    face.fillStyle(0x000e19);
+    face.fillCircle(0, 3, 30);
+    face.fillStyle(pressed ? 0xf4a1a0 : 0xfa7e83);
+    face.fillCircle(0, centerY, 29);
+    face.lineStyle(1, 0xf4a1a0);
+    face.strokeCircle(0, centerY, 29);
+    label.setY(centerY);
+  };
 
-container.on('pointerup', () => {
-container.setScale(1.0);
-onPress(false);
-});
-
-container.on('pointerout', () => {
-container.setScale(1.0);
-onPress(false);
-});
-};
-
-createDPadBtn(55, btnY, '◄', isDown => { this.isMovingLeft = isDown; });
-createDPadBtn(120, btnY, '►', isDown => { this.isMovingRight = isDown; });
-
-this.actionBtnContainer = this.add.container(width - 65, btnY).setScrollFactor(0).setDepth(102);
-this.actionAura = this.add.graphics();
-this.actionAura.fillStyle(0xff0055, 0.4);
-this.actionAura.fillCircle(0, 0, 36);
-this.actionAura.setVisible(false);
-
-let btnBezel = this.add.graphics();
-btnBezel.fillStyle(0x222233, 1);
-btnBezel.lineStyle(2, 0xff0055, 1);
-btnBezel.fillCircle(0, 0, 32);
-btnBezel.strokeCircle(0, 0, 32);
-
-let btnBody = this.add.graphics();
-btnBody.fillStyle(0xff0055, 0.95);
-btnBody.fillCircle(0, 0, 26);
-
-let btnTxt = this.add.text(0, 1, "VAI", { font: "bold 15px monospace", fill: "#ffffff" }).setOrigin(0.5);
-
-this.actionBtnContainer.add([this.actionAura, btnBezel, btnBody, btnTxt]);
-this.actionBtnContainer.setInteractive(new Phaser.Geom.Circle(0, 0, 32), Phaser.Geom.Circle.Contains);
-
-this.actionBtnContainer.on('pointerdown', () => {
-this.actionBtnContainer.setScale(0.88);
-this.interact();
-});
-
-this.actionBtnContainer.on('pointerup', () => {
-this.actionBtnContainer.setScale(1.0);
-});
-
-controlDeck.add([deckBg]);
+  action.add([this.actionAura, face, label]);
+  action.setInteractive(new Phaser.Geom.Circle(0, 1, 34), Phaser.Geom.Circle.Contains);
+  drawAction(false);
+  action.on('pointerdown', () => {
+    drawAction(true);
+    this.interact();
+  });
+  action.on('pointerup', () => drawAction(false));
+  action.on('pointerout', () => drawAction(false));
 }
 
 interact() {
@@ -1148,8 +1190,7 @@ if (dist < 60) {
 if (cab.gameData.type === "leaderboard") {
 openLeaderboardModal('feedbackInvaders');
 } else if (cab.gameData.url) {
-localStorage.setItem('arcade_game_pending', 'true');
-window.location.replace(cab.gameData.url);
+launchArcadeGame(cab.gameData.url);
 }
 return;
 }
@@ -1168,10 +1209,15 @@ this.closeDialogue();
 return;
 }
 
-if (this.isDialogueOpen || this.isAdviceOpen || this.isPrinterBusy) {
+if (this.isDialogueOpen || this.isAdviceOpen || this.isPrinterBusy || !quickGames.hidden ||
+    document.getElementById('intro-story-modal').style.display === 'flex' ||
+    document.getElementById('profile-modal').style.display === 'flex' ||
+    document.getElementById('leaderboard-modal').style.display === 'flex' ||
+    document.querySelector('.flow-overlay:not([hidden])')) {
 this.player.setVelocityX(0);
 this.player.play('idle', true);
 this.infoBox.setVisible(false);
+this.actionAura.setVisible(this.isDialogueOpen);
 return;
 }
 
@@ -1206,7 +1252,8 @@ if (this.player.x >= 1070) {
 document.querySelector('.game-pointer')?.remove();
 }
 
-if (Phaser.Input.Keyboard.JustDown(this.keyEnter)) {
+if (Phaser.Input.Keyboard.JustDown(this.keyEnter) &&
+    !this.keyEnter.originalEvent?.target?.closest?.('button, a[href], input, select, textarea')) {
 this.interact();
 }
 
@@ -1243,7 +1290,7 @@ return;
 }
 
 if (Phaser.Math.Distance.Between(this.player.x, this.player.y, this.vigliani.x, this.vigliani.y) < 70) {
-this.showInfoCard(this.vigliani.x, this.cabBadgeY, "Vigliani", null, "PARLA 💬");
+this.showInfoCard(this.vigliani.x + VIGLIANI_TEXT_OFFSET_X, this.cabBadgeY, "Vigliani", null, "PARLA 💬");
 return;
 }
 
@@ -1265,19 +1312,18 @@ let data = activeCabinet.gameData;
 if (data.type === "leaderboard") {
 this.showInfoCard(data.badgeX, data.badgeY, data.title, "🌍 GLOBAL RANKINGS", "VEDI RECORD 🏆");
 } else {
-let myRecord = (auth.currentUser && auth.currentUser.stats)
-? (auth.currentUser.stats[data.key] || 0)
-: 0;
+const myRecord = ArcadeApi.getUser()?.stats?.[data.key] || 0;
 this.showInfoCard(data.badgeX, data.badgeY, data.title, `🏆 BEST: ${myRecord.toLocaleString()} PTS`, "PREMI PER GIOCARE 🕹️");
 }
 } else {
 this.infoBox.setVisible(false);
+this.actionAura.setVisible(false);
 }
 }
 }
 
 const config = {
-type: Phaser.WEBGL,
+type: Phaser.AUTO,
 parent: 'game-container',
 backgroundColor: '#000000',
 scale: {
@@ -1299,42 +1345,47 @@ scene: [MainHub]
 const game = new Phaser.Game(config);
 
 let currentLBGameKey = 'feedbackInvaders';
+let leaderboardRequest;
 
-async function openProfileModal() {
-if (!auth.currentUser) return;
+function openProfileModal() {
+const user = ArcadeApi.getUser();
+if (!user?.account) return;
+const s = user.stats || {};
 
-await auth.syncWithSupabase();
-
-let s = auth.currentUser.stats || {};
-
-document.getElementById('profile-username').innerText = auth.currentUser.username;
+document.getElementById('profile-username').innerText = user.username;
 const roleTag = document.getElementById('profile-role');
 const activityTag = document.getElementById('profile-activity');
-roleTag.innerText = auth.currentUser.role ? "RUOLO: " + auth.currentUser.role : "";
-activityTag.innerText = auth.currentUser.activity ? "ATTIVITÀ: " + auth.currentUser.activity : "";
-roleTag.style.display = auth.currentUser.role ? 'block' : 'none';
-activityTag.style.display = auth.currentUser.activity ? 'block' : 'none';
+roleTag.innerText = user.role ? "RUOLO: " + user.role : "";
+activityTag.innerText = user.activity ? "ATTIVITÀ: " + user.activity : "";
+roleTag.style.display = user.role ? 'block' : 'none';
+activityTag.style.display = user.activity ? 'block' : 'none';
 
 const avatarBox = document.getElementById('profile-avatar-box');
-if (auth.currentUser.avatar) {
-avatarBox.innerHTML = `<img src="${resolveAppAsset(auth.currentUser.avatar)}" alt="Avatar">`;
+if (AVATAR_LIST.includes(user.avatar)) {
+const avatar = document.createElement('img');
+avatar.src = resolveAppAsset(user.avatar);
+avatar.alt = 'Avatar';
+avatarBox.replaceChildren(avatar);
 } else {
 avatarBox.innerText = "👾";
 }
 
 document.getElementById('stat-invaders').innerText = (s.feedbackInvaders || 0).toLocaleString() + " PTS";
+const endlessStat = document.getElementById('stat-invaders-endless');
+const endlessScore = Number(s.feedbackInvadersEndless) || 0;
+endlessStat.hidden = endlessScore <= 0;
+endlessStat.textContent = '∞ ' + endlessScore.toLocaleString() + ' PTS';
 document.getElementById('stat-cyber').innerText = (s.cyberRun || 0).toLocaleString() + " PTS";
 document.getElementById('stat-punch').innerText = (s.pixelPunch || 0).toLocaleString() + " PTS";
 document.getElementById('stat-dodge').innerText = (s.deadlineDrive || 0).toLocaleString() + " PTS";
-renderSavedAdviceArchive();
+loadSavedAdviceArchive();
 
-selectedAvatarForEdit = auth.currentUser.avatar || AVATAR_LIST[0];
+selectedAvatarForEdit = AVATAR_LIST.includes(user.avatar) ? user.avatar : AVATAR_LIST[0];
 renderAvatarPickerGrid();
-document.getElementById('edit-nickname-input').value = auth.currentUser.username || '';
-document.getElementById('edit-email-input').value = auth.currentUser.email || '';
-document.getElementById('edit-email-confirm-input').value = auth.currentUser.email || '';
-fillProfileSelect('edit-role-select', PROFILE_ROLES, auth.currentUser.role || '', 'Nessun ruolo');
-fillProfileSelect('edit-activity-select', PROFILE_ACTIVITIES, auth.currentUser.activity || '', 'Nessuna attività');
+document.getElementById('edit-name-input').value = user.username || '';
+document.getElementById('edit-email-input').value = user.email || '';
+fillProfileSelect('edit-role-select', PROFILE_ROLES, user.role || '', 'Nessun ruolo');
+fillProfileSelect('edit-activity-select', PROFILE_ACTIVITIES, user.activity || '', 'Nessuna attività');
 
 document.getElementById('profile-modal').style.display = 'flex';
 }
@@ -1390,123 +1441,90 @@ document.getElementById('toggle-advice-archive-btn').addEventListener('click', (
 const archive = document.getElementById('saved-advice-archive');
 const button = document.getElementById('toggle-advice-archive-btn');
 const opening = archive.style.display === 'none';
-if (opening) renderSavedAdviceArchive();
+if (opening) loadSavedAdviceArchive();
 archive.style.display = opening ? 'grid' : 'none';
 button.textContent = opening ? 'CHIUDI L\'ARCHIVIO' : 'APRI L\'ARCHIVIO';
 });
 
 document.getElementById('save-profile-changes-btn').addEventListener('click', async () => {
-const nickname = document.getElementById('edit-nickname-input').value.trim();
-const email = document.getElementById('edit-email-input').value.trim().toLocaleLowerCase('it');
-const emailConfirm = document.getElementById('edit-email-confirm-input').value.trim().toLocaleLowerCase('it');
+const username = document.getElementById('edit-name-input').value.trim();
+const emailInput = document.getElementById('edit-email-input');
+const email = emailInput.value.trim().toLocaleLowerCase('it');
 const role = document.getElementById('edit-role-select').value;
 const activity = document.getElementById('edit-activity-select').value;
-if (!nickname || !email) return alert('Nickname e mail sono obbligatori.');
-if (email !== emailConfirm) return alert('Le due mail non coincidono.');
+if (!username) return alert('Inserisci il tuo nome.');
+if (!emailInput.reportValidity()) return;
 
 const saveBtn = document.getElementById('save-profile-changes-btn');
 saveBtn.disabled = true;
 saveBtn.innerText = "SALVATAGGIO...";
 
 try {
-await window.updateArcadeAccount({ username: nickname, email, avatar: selectedAvatarForEdit, role, activity });
-} catch (e) {
-saveBtn.disabled = false;
-saveBtn.innerText = "SALVA MODIFICHE ►";
-alert(e.message);
-return;
-}
-auth.currentUser.username = nickname;
-auth.currentUser.email = email;
-auth.currentUser.avatar = selectedAvatarForEdit;
-auth.currentUser.role = role;
-auth.currentUser.activity = activity;
-localStorage.setItem('arcade_current_user', JSON.stringify(auth.currentUser));
-saveBtn.disabled = false;
-saveBtn.innerText = "SALVA MODIFICHE ►";
+const { user } = await ArcadeApi.request('update-account', {
+  username, email, avatar: selectedAvatarForEdit, role, activity,
+  expectedUserId: ArcadeApi.getUser()?.id
+});
+ArcadeApi.setUser(user);
 document.getElementById('edit-profile-box').style.display = 'none';
-
 updateHeaderDOM();
 openProfileModal();
-alert("Profilo aggiornato con successo!");
+alert('Profilo aggiornato con successo!');
+} catch (e) {
+alert(e.message);
+} finally {
+saveBtn.disabled = false;
+saveBtn.innerText = "SALVA MODIFICHE ►";
+}
 });
 
-async function openLeaderboardModal(gameKey) {
-if (gameKey) currentLBGameKey = gameKey;
+function openLeaderboardModal(gameKey) {
 document.getElementById('leaderboard-modal').style.display = 'flex';
-await fetchLeaderboardFromSupabase(currentLBGameKey);
+switchLBTab(gameKey || currentLBGameKey);
 }
 
-async function fetchLeaderboardFromSupabase(gameKey) {
+async function switchLBTab(gameKey) {
 currentLBGameKey = gameKey;
+leaderboardRequest?.abort();
+const request = new AbortController();
+leaderboardRequest = request;
 
-document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
-
-let activeTabBtn = document.getElementById('tab-' + gameKey);
-if (activeTabBtn) activeTabBtn.classList.add('active');
+document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.toggle('active', btn.id === 'tab-' + gameKey));
 
 const listEl = document.getElementById('lb-records-list');
-listEl.innerHTML = '<div class="leaderboard-row"><span class="player-name">Caricamento classifiche Supabase...</span></div>';
-
-let records = [];
-
-if (supabaseClient) {
+listEl.innerHTML = '<div class="leaderboard-row"><span class="player-name">Caricamento classifiche...</span></div>';
 try {
-let { data, error } = await supabaseClient
-.from('profiles')
-.select('username, stats');
-
-if (!error && data) {
-data.forEach(r => {
-let scoreVal = 0;
-if (r.stats && typeof r.stats === 'object') {
-scoreVal = parseInt(r.stats[gameKey]) || 0;
-} else if (typeof r.stats === 'string') {
-try {
-let parsed = JSON.parse(r.stats);
-scoreVal = parseInt(parsed[gameKey]) || 0;
-} catch(e){}
-}
-if (scoreVal > 0) {
-records.push({ username: r.username, score: scoreVal });
-}
-});
-} else if (error) {
-console.error("Errore query Supabase:", error.message);
-}
-} catch (e) {
-console.warn("Supabase non raggiungibile.");
+  const { records, myRecord } = await ArcadeApi.request('leaderboard', { gameKey }, { signal: request.signal });
+  if (request.signal.aborted) return;
+  renderLeaderboard(listEl, records, myRecord);
+} catch (error) {
+  if (!request.signal.aborted) {
+    listEl.innerHTML = '<div class="leaderboard-row"><span class="player-name">Classifica non disponibile. Riprova tra poco.</span></div>';
+  }
 }
 }
 
-records.sort((a, b) => b.score - a.score);
-const topRecords = records.slice(0, 10);
-const myUsername = auth.currentUser?.username;
-const myIndex = myUsername ? records.findIndex(record => record.username === myUsername) : -1;
-const medal = index => ['🥇', '🥈', '🥉'][index] || `#${index + 1}`;
+function renderLeaderboard(listEl, records, myRecord) {
+const isMine = record => record.username === myRecord?.username && record.rank === myRecord.rank;
+const medal = rank => ['🥇', '🥈', '🥉'][rank - 1] || `#${rank}`;
 const safe = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
-if (topRecords.length === 0) {
+if (records.length === 0) {
 listEl.innerHTML = '<div class="leaderboard-row"><span class="player-name">Nessun record registrato per questo gioco!</span></div>';
-} else {
-listEl.innerHTML = topRecords.map((r, i) => `
-<div class="leaderboard-row rank-${i + 1} ${r.username === myUsername ? 'is-me' : ''}">
-<span class="rank-pos">${medal(i)}</span>
+return;
+}
+listEl.innerHTML = records.map(r => `
+<div class="leaderboard-row rank-${Number(r.rank)} ${isMine(r) ? 'is-me' : ''}">
+<span class="rank-pos">${medal(Number(r.rank))}</span>
 <span class="player-name">${safe(r.username)}</span>
-<span class="score-val">${r.score.toLocaleString()} PTS</span>
+<span class="score-val">${Number(r.score).toLocaleString()} PTS</span>
 </div>
-`).join('') + (myIndex >= 10 ? `
+`).join('') + (myRecord && !records.some(isMine) ? `
 <div class="leaderboard-gap"><span>···</span><b>LA TUA POSIZIONE</b><span>···</span></div>
 <div class="leaderboard-row is-me">
-<span class="rank-pos">#${myIndex + 1}</span>
-<span class="player-name">${safe(records[myIndex].username)}</span>
-<span class="score-val">${records[myIndex].score.toLocaleString()} PTS</span>
+<span class="rank-pos">#${Number(myRecord.rank)}</span>
+<span class="player-name">${safe(myRecord.username)}</span>
+<span class="score-val">${Number(myRecord.score).toLocaleString()} PTS</span>
 </div>` : '');
-}
-}
-
-function switchLBTab(gameKey) {
-fetchLeaderboardFromSupabase(gameKey);
 }
 
 document.getElementById('profile-close-btn').addEventListener('click', () => {
@@ -1514,11 +1532,27 @@ document.getElementById('profile-modal').style.display = 'none';
 });
 
 document.getElementById('lb-close-btn').addEventListener('click', () => {
+leaderboardRequest?.abort();
 document.getElementById('leaderboard-modal').style.display = 'none';
 });
 
-document.getElementById('profile-logout-btn').addEventListener('click', () => {
-auth.logout();
+document.getElementById('profile-logout-btn').addEventListener('click', async event => {
+const button = event.currentTarget;
+const errorMessage = document.getElementById('profile-logout-error');
+button.disabled = true;
+errorMessage.hidden = true;
+try {
+  const { user } = await ArcadeApi.request('logout');
+  ArcadeApi.setUser(user);
+  localStorage.removeItem('arcade_hub_character');
+  localStorage.removeItem('arcade_hub_character_name');
+  localStorage.removeItem('arcade_player_x');
+  window.location.replace('../index.html');
+} catch (error) {
+  errorMessage.textContent = error.message;
+  errorMessage.hidden = false;
+  button.disabled = false;
+}
 });
 </script>
 
