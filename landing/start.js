@@ -12,8 +12,19 @@ const poseFiles = {
 let pos = 0;
 let promptEvent;
 
+function landingStorage(area, method, ...values) {
+  try { return window[area][method](...values); }
+  catch { return null; }
+}
+
+async function checkLandingSession(options) {
+  try { await window.ArcadeApi?.getSession(options); }
+  catch (error) { console.warn('Sessione non disponibile:', error); }
+  renderLanding();
+}
+
 function account() {
-  return ArcadeApi.getUser()?.account === true;
+  return window.ArcadeApi?.getUser()?.account === true;
 }
 
 function scene(id, focusId) {
@@ -21,8 +32,10 @@ function scene(id, focusId) {
   $(focusId)?.focus();
 }
 
-function enterHub() {
-  location.replace('hub/index.html');
+function enterHub(character) {
+  const target = new URL('hub/index.html', location.href);
+  if (character) target.hash = new URLSearchParams({ personaggio: character });
+  location.replace(target.href);
 }
 
 function renderLanding() {
@@ -51,11 +64,17 @@ function moveCharacter(direction) {
   drawCharacter();
 }
 
-$('explore').onclick = () => {
+$('explore').onclick = async () => {
+  const button = $('explore');
+  button.disabled = true;
+  button.textContent = 'ATTENDI…';
+  await landingSession;
+  button.disabled = false;
+  renderLanding();
   if (account()) {
     enterHub();
   } else {
-    const saved = localStorage.getItem('arcade_hub_character');
+    const saved = landingStorage('localStorage', 'getItem', 'arcade_hub_character');
     pos = Math.max(0, chars.findIndex(character => character.file === saved));
     drawCharacter();
     scene('characters', 'choose');
@@ -66,16 +85,16 @@ $('next').onclick = () => moveCharacter(1);
 $('back').onclick = () => scene('landing', 'explore');
 $('choose').onclick = () => {
   const character = chars[pos];
-  localStorage.setItem('arcade_hub_character', character.file);
-  localStorage.setItem('arcade_hub_character_name', character.name);
+  const stored = landingStorage('localStorage', 'setItem', 'arcade_hub_character', character.file);
+  landingStorage('localStorage', 'setItem', 'arcade_hub_character_name', character.name);
   if (!account()) {
-    localStorage.removeItem('arcade_player_x');
-    localStorage.removeItem('arcade_hub_intro_seen');
-    sessionStorage.removeItem('arcade_game_pending');
-    sessionStorage.removeItem('arcade_signup_after_game');
-    localStorage.removeItem('arcade_game_pending');
+    landingStorage('localStorage', 'removeItem', 'arcade_player_x');
+    landingStorage('localStorage', 'removeItem', 'arcade_hub_intro_seen');
+    landingStorage('sessionStorage', 'removeItem', 'arcade_game_pending');
+    landingStorage('sessionStorage', 'removeItem', 'arcade_signup_after_game');
+    landingStorage('localStorage', 'removeItem', 'arcade_game_pending');
   }
-  enterHub();
+  enterHub(!account() && stored === null ? character.file : undefined);
 };
 let startX = null;
 $('characters').addEventListener('pointerdown', event => { startX = event.clientX; });
@@ -100,21 +119,22 @@ function closeLogin() {
 }
 
 $('access').onclick = async () => {
+  const button = $('access');
+  button.disabled = true;
+  await landingSession;
   if (!account()) {
+    button.disabled = false;
     $('login-error').textContent = '';
     $('login').hidden = false;
     $('landing').inert = true;
     $('login-email').focus();
     return;
   }
-  const button = $('access');
-  button.disabled = true;
   try {
-    const { user } = await ArcadeApi.request('logout');
-    ArcadeApi.setUser(user);
-    localStorage.removeItem('arcade_hub_character');
-    localStorage.removeItem('arcade_hub_character_name');
-    localStorage.removeItem('arcade_player_x');
+    await ArcadeApi.request('logout');
+    landingStorage('localStorage', 'removeItem', 'arcade_hub_character');
+    landingStorage('localStorage', 'removeItem', 'arcade_hub_character_name');
+    landingStorage('localStorage', 'removeItem', 'arcade_player_x');
     renderLanding();
   } catch (error) {
     window.alert(error.message);
@@ -132,10 +152,9 @@ $('login-form').onsubmit = async event => {
   button.disabled = true;
   $('login-error').textContent = '';
   try {
-    await ArcadeApi.getSession();
+    if (!window.ArcadeApi) throw new Error('Accesso non disponibile. Riprova tra poco.');
     const { user } = await ArcadeApi.request('login', { email });
-    ArcadeApi.setUser(user);
-    if (user.character) localStorage.setItem('arcade_hub_character', user.character);
+    if (user.character) landingStorage('localStorage', 'setItem', 'arcade_hub_character', user.character);
     closeLogin();
     renderLanding();
     enterHub();
@@ -178,4 +197,15 @@ if ('serviceWorker' in navigator) {
   addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 renderLanding();
-ArcadeApi.getSession().then(renderLanding).catch(error => console.warn('Sessione non disponibile:', error));
+let landingSession = checkLandingSession();
+window.addEventListener('arcade:sessionchange', renderLanding);
+function refreshLandingSession() {
+  landingSession = checkLandingSession({ refresh: true });
+}
+window.addEventListener('online', refreshLandingSession);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) refreshLandingSession();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshLandingSession();
+});

@@ -57,6 +57,7 @@ const vsStatus = document.getElementById('vsStatus');
 const vsJoinFeedback = document.getElementById('vsJoinFeedback');
 const btnSaveStory = document.getElementById('btnSaveStory');
 const btnPauseStory = document.getElementById('btnPauseStory');
+let settingsPausedStory = false;
 const fighterPicker = document.getElementById('file-fighter-picker');
 const fighterImage = document.getElementById('file-picker-image');
 const fighterName = document.getElementById('file-picker-name');
@@ -88,7 +89,8 @@ sensSlider.oninput = () => {
 
 btnOpenSettings.onclick = () => {
   if (state === 'STORY_EXIT' || storyNavigationPending) return;
-  if (state === 'playing') state = 'PAUSE';
+  settingsPausedStory = state === 'playing';
+  if (settingsPausedStory) { resetMovement(); state = 'PAUSE'; }
   btnSaveStory.hidden = !canSaveStory();
   btnSaveStory.textContent = 'SALVA PARTITA';
   renderOptionButtons();
@@ -111,7 +113,8 @@ btnPauseStory.onclick = () => {
 btnCloseSettings.onclick = () => {
   ArcadeGameShell.hideModal(settingsModal);
   getAC();
-  if (state === 'PAUSE' && !storyNavigationPending) state = 'playing';
+  if (settingsPausedStory && state === 'PAUSE' && !storyNavigationPending) state = 'playing';
+  settingsPausedStory = false;
 };
 
 ArcadeGameShell.bindModalTransition(btnOpenRules, settingsModal, rulesModal);
@@ -122,7 +125,7 @@ ArcadeGameShell.bindModalTransition(btnClosePerks, perksModal, settingsModal);
 btnMenuTop.onclick = async () => {
   if (state === 'STORY_EXIT' || storyNavigationPending) return;
   getAC();
-  if (canSaveStory() && !(await saveBeforeLeavingStory())) return;
+  if (hasActiveStory() && !(await prepareToLeaveStory())) return;
   if (gameMode === 'vs') leaveVSRoom();
   bombs = []; explosions = []; powerups = []; enemies = [];
   gameMode = 'story'; state = 'COVER';
@@ -131,10 +134,9 @@ btnMenuTop.onclick = async () => {
 btnExitTop.onclick = async () => {
   if (state === 'STORY_EXIT' || storyNavigationPending) return;
   getAC();
-  if (canSaveStory()) {
-    if (!(await saveBeforeLeavingStory())) return;
+  if (hasActiveStory()) {
+    if (!(await prepareToLeaveStory())) return;
     resetMovement(); state = 'STORY_EXIT';
-    saveScore(score, { countGame: false });
   }
   await exitGame().catch(error => console.warn('Uscita non riuscita:', error));
 };
@@ -241,6 +243,7 @@ let charSelectIndex = 0;
 let displayedFighter = null;
 let currentBoss = CHARACTERS.LAURA;
 let storyScoreSubmission = null;
+let storyScoreEvent = null;
 let storyScoreQueue = Promise.resolve();
 
 function changeStoryCharacter(direction) {
@@ -290,15 +293,21 @@ const FILE_BLOCK_TYPES = [
 const STORY_GAME = 'file-bomber';
 let saveStoryMessage = '';
 let storySave = null;
+let storySaveVersion;
 let storyLoaded = false;
+let storySaveOwnerId = null;
+let storyRun = null;
 let storyLoadRequest = null;
 let storySaveQueue = Promise.resolve();
 let storyNavigationPending = false;
-let storyResetPending = false;
+let storyResetPendingOwnerId = null;
 let storyMenuMessage = '';
+let storyWithoutSave = false;
 
 function getStorySave() {
-  return storyResetPending ? null : storySave;
+  const activeId = ArcadeApi.getUser()?.id;
+  if (activeId !== storySaveOwnerId || storyResetPendingOwnerId === storySaveOwnerId) return null;
+  return storySave;
 }
 
 function validateStorySave(saved) {
@@ -317,15 +326,66 @@ function validateStorySave(saved) {
   return saved;
 }
 
+function closedStoryKey(ownerId) {
+  return `arcade-file-bomber-closed-story:${ownerId}`;
+}
+
+function getClosedStoryVersion(ownerId) {
+  try { return localStorage.getItem(closedStoryKey(ownerId)); }
+  catch { return null; }
+}
+
+function rememberClosedStory(ownerId, version) {
+  if (typeof version !== 'string') return;
+  try { localStorage.setItem(closedStoryKey(ownerId), version); }
+  catch { /* The in-memory reset still works when storage is unavailable. */ }
+}
+
+function forgetClosedStory(ownerId, version) {
+  if (typeof version !== 'string' || getClosedStoryVersion(ownerId) !== version) return;
+  try { localStorage.removeItem(closedStoryKey(ownerId)); }
+  catch { /* This marker only applies to the matching version. */ }
+}
+
+async function fetchStorySave(ownerId) {
+  const identity = { game: STORY_GAME, expectedUserId: ownerId };
+  const loaded = await ArcadeApi.request('story-load', identity);
+  const closedVersion = getClosedStoryVersion(ownerId);
+  if (closedVersion === null || loaded.version === undefined) return loaded;
+  if (loaded.version !== closedVersion) {
+    forgetClosedStory(ownerId, closedVersion);
+    return loaded;
+  }
+  try {
+    const { cleared } = await ArcadeApi.request('story-clear', { ...identity, expectedVersion: closedVersion });
+    if (cleared === false) {
+      forgetClosedStory(ownerId, closedVersion);
+      return ArcadeApi.request('story-load', identity);
+    }
+    if (cleared === true) {
+      forgetClosedStory(ownerId, closedVersion);
+      return { save: null, version: null };
+    }
+  } catch (error) {
+    console.warn('Ripristino Storia non riuscito:', error);
+  }
+  return { save: null, version: closedVersion, resetPending: true };
+}
+
 function loadStoryProgress() {
-  if (storyLoaded) return Promise.resolve(true);
+  const activeId = ArcadeApi.getUser()?.id;
+  if (storyLoaded && activeId === storySaveOwnerId) return Promise.resolve(true);
   storyLoadRequest ??= ArcadeApi.getSession()
-    .then(() => ArcadeApi.request('story-load', { game: STORY_GAME }))
-    .then(({ save }) => {
+    .then(async user => {
+      if (!user?.id) throw new Error('Sessione non disponibile.');
+      const { save, version, resetPending } = await fetchStorySave(user.id);
+      if (ArcadeApi.getUser()?.id !== user.id) throw new Error('La sessione è cambiata.');
+      storySaveOwnerId = user.id;
       storySave = validateStorySave(save);
-      storyLoaded = true;
-      storyMenuMessage = '';
-      return true;
+      storySaveVersion = version;
+      storyLoaded = !resetPending;
+      storyMenuMessage = resetPending ? 'SALVATAGGIO NON DISPONIBILE · RIPROVA' : '';
+      return storyLoaded;
     }).catch(error => {
       storyMenuMessage = 'SALVATAGGIO NON DISPONIBILE · RIPROVA';
       console.warn('Caricamento Storia non riuscito:', error);
@@ -334,18 +394,36 @@ function loadStoryProgress() {
   return storyLoadRequest;
 }
 
-function writeStorySave(action, save) {
+function writeStorySave(action, expectedUserId, { save, run, expectedVersion } = {}) {
+  if (!expectedUserId) return Promise.resolve(false);
   storySaveQueue = storySaveQueue.then(async () => {
-    const user = await ArcadeApi.getSession();
-    const payload = { game: STORY_GAME, expectedUserId: user.id };
-    if (save) payload.save = save;
+    const payload = { game: STORY_GAME, expectedUserId };
+    const clearsStory = action === 'story-clear';
+    const versionToClear = clearsStory && run ? run.version : expectedVersion;
+    if (clearsStory && versionToClear !== undefined) payload.expectedVersion = versionToClear;
+    if (clearsStory && run) rememberClosedStory(expectedUserId, versionToClear);
+    else if (save) payload.save = save;
+    let result;
     try {
-      await ArcadeApi.request(action, payload);
+      result = await ArcadeApi.request(action, payload);
     } catch (error) {
       if (error.status && error.status < 500) throw error;
-      await ArcadeApi.request(action, payload);
+      result = await ArcadeApi.request(action, payload);
     }
-    storySave = save ?? null;
+    if (clearsStory) {
+      if (run) forgetClosedStory(expectedUserId, versionToClear);
+      if (result?.cleared === false) {
+        if (expectedUserId === storySaveOwnerId && storySaveVersion === versionToClear) {
+          storyLoaded = false;
+          storySave = null;
+        }
+        return Boolean(run);
+      }
+    } else if (run) run.version = result?.version;
+    if (expectedUserId === storySaveOwnerId) {
+      storySave = save ?? null;
+      storySaveVersion = result?.cleared === true ? null : result?.version;
+    }
     return true;
   }).catch(error => {
     console.warn('Salvataggio Storia non riuscito:', error);
@@ -355,8 +433,8 @@ function writeStorySave(action, save) {
 }
 
 function saveStoryProgress() {
-  if (gameMode !== 'story' || lives <= 0 || level > 50 || !map.length) return Promise.resolve(false);
-  return writeStorySave('story-save', structuredClone({
+  if (gameMode !== 'story' || !storyRun || storyWithoutSave || lives <= 0 || level > 50 || !map.length) return Promise.resolve(false);
+  const save = structuredClone({
     level, score, lives, currentBoss: currentBoss.id,
     playerStats: { maxBombs: player.maxBombs, bombRange: player.bombRange, speed: player.speed },
     currentEraIndex,
@@ -364,28 +442,49 @@ function saveStoryProgress() {
       state: state === 'ERA_INTRO' ? 'ERA_INTRO' : 'playing',
       player, map, blockData, bombs, explosions, powerups, enemies, storyBlocksWithoutDrop
     }
-  }));
+  });
+  return writeStorySave('story-save', storyRun.ownerId, { save, run: storyRun });
 }
 
-function canSaveStory() {
+function hasActiveStory() {
   return gameMode === 'story' && ['playing', 'PAUSE', 'ERA_INTRO'].includes(state);
 }
 
-function showStorySaveFailure() {
-  resetMovement(); state = 'PAUSE'; saveStoryMessage = 'SALVATAGGIO NON RIUSCITO';
+function canSaveStory() {
+  return hasActiveStory() && !storyWithoutSave;
 }
 
-async function saveBeforeLeavingStory() {
+async function waitForStoryService(request, timeout = 2500) {
+  let timer;
+  try {
+    return await Promise.race([request, new Promise(resolve => { timer = setTimeout(() => resolve(null), timeout); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function prepareToLeaveStory() {
   storyNavigationPending = true;
-  const saving = saveStoryProgress();
   if (state === 'playing') { resetMovement(); state = 'PAUSE'; }
-  const saved = await saving;
-  storyNavigationPending = false;
-  if (!saved) showStorySaveFailure();
-  return saved;
+  try {
+    if (canSaveStory()) {
+      saveStoryMessage = 'SALVATAGGIO…';
+      const saved = await waitForStoryService(saveStoryProgress());
+      if (saved !== true) {
+        saveStoryMessage = saved === false ? 'SALVATAGGIO NON RIUSCITO' : 'SALVATAGGIO NON CONFERMATO';
+        const prompt = saved === false ? 'Il salvataggio non è riuscito. Vuoi uscire senza salvare?'
+          : 'Il salvataggio è ancora in corso. Vuoi uscire comunque?';
+        if (!window.confirm(prompt)) return false;
+      }
+    }
+    return await confirmScoreSubmission({ countGame: false });
+  } finally {
+    storyNavigationPending = false;
+  }
 }
 
 async function saveFromPause() {
+  if (!canSaveStory()) return;
   saveStoryMessage = 'SALVATAGGIO…';
   saveStoryMessage = await saveStoryProgress() ? 'PARTITA SALVATA ✓' : 'SALVATAGGIO NON RIUSCITO';
 }
@@ -395,10 +494,13 @@ function resetMovement() {
   resetJoy();
 }
 
-async function deleteStorySave() {
-  storyResetPending = true;
-  if (!(await writeStorySave('story-clear'))) return false;
-  storyResetPending = false;
+async function deleteStorySave(run = storyRun) {
+  if (!run) return false;
+  const { ownerId, version } = run;
+  rememberClosedStory(ownerId, version);
+  storyResetPendingOwnerId = ownerId;
+  if (!(await writeStorySave('story-clear', ownerId, { run }))) return false;
+  if (storyResetPendingOwnerId === ownerId) storyResetPendingOwnerId = null;
   return true;
 }
 
@@ -413,12 +515,23 @@ function getModeMenuOptions() {
 async function startNewStoryFlow() {
   storyNavigationPending = true;
   try {
-    if (!(await loadStoryProgress())) return;
-    if (getStorySave() && !window.confirm('Vuoi iniziare una nuova storia? Il salvataggio attuale verrà cancellato.')) return;
-    if ((storySave || storyResetPending) && !(await deleteStorySave())) {
-      storyMenuMessage = 'SALVATAGGIO NON DISPONIBILE · RIPROVA';
-      return;
+    storyMenuMessage = 'CONTROLLO SALVATAGGIO…';
+    let withoutSave = (await waitForStoryService(loadStoryProgress())) !== true;
+    if (!withoutSave) {
+      if (getStorySave() && !window.confirm('Vuoi iniziare una nuova storia? Il salvataggio attuale verrà cancellato.')) return;
+      if (storyResetPendingOwnerId === storySaveOwnerId && storyRun?.ownerId === storySaveOwnerId) {
+        withoutSave = (await waitForStoryService(deleteStorySave())) !== true;
+      } else if (storySave) {
+        const request = writeStorySave('story-clear', storySaveOwnerId, { expectedVersion: storySaveVersion });
+        withoutSave = (await waitForStoryService(request)) !== true;
+      }
     }
+    if (withoutSave) {
+      storyMenuMessage = 'SALVATAGGIO NON DISPONIBILE';
+      if (!window.confirm('Il salvataggio non è disponibile. Vuoi iniziare una partita senza salvataggio?')) return;
+    }
+    storyWithoutSave = withoutSave;
+    storyRun = withoutSave ? null : { ownerId: storySaveOwnerId, version: storySaveVersion };
     storyMenuMessage = '';
     gameMode = 'story'; state = 'STORY';
   } finally {
@@ -429,12 +542,15 @@ async function startNewStoryFlow() {
 function continueStory() {
   const saved = structuredClone(getStorySave());
   if (!saved) { modeMenuIndex = 0; return; }
-  gameMode = 'story'; currentBoss = CHARACTERS[saved.currentBoss]; storyScoreSubmission = null;
+  gameMode = 'story'; currentBoss = CHARACTERS[saved.currentBoss]; storyWithoutSave = false;
+  storyRun = { ownerId: storySaveOwnerId, version: storySaveVersion };
+  storyScoreSubmission = null; storyScoreEvent = null;
   charSelectIndex = charList.indexOf(saved.currentBoss);
   level = saved.level; score = saved.score; lives = saved.lives;
   currentEraIndex = Math.min(5, Math.floor((level - 1) / 10) + 1);
   if (saved.board) {
     ({ player, map, blockData, bombs, explosions, powerups, enemies, storyBlocksWithoutDrop } = saved.board);
+    enemies.forEach((enemy, index) => { enemy.id ??= index; });
   } else {
     loadLevel({ skipStorySave: true });
     Object.assign(player, saved.playerStats);
@@ -446,7 +562,7 @@ function continueStory() {
 }
 
 async function saveStoryAndExit() {
-  if (storyNavigationPending || !(await saveBeforeLeavingStory())) return;
+  if (storyNavigationPending || !(await prepareToLeaveStory())) return;
   bombs = []; explosions = []; powerups = []; enemies = [];
   modeMenuIndex = 0; state = 'MODE_SELECT';
 }
@@ -474,6 +590,7 @@ let vsRoomCode = '', vsSocket = null, vsClientId = null, vsLastSequence = 0;
 let vsIsHost = false, vsPlayers = {}, vsLocalSlot = null, vsWinnerId = null;
 let vsStatusMessage = '', vsLastMoveBroadcast = 0, vsJoinTimeout = null;
 let vsRoundTimer = null, vsRoundFinished = false;
+let vsHostCollisions = false;
 const vsExplodedBombIds = new Set();
 
 function getArcadeUsername() {
@@ -502,6 +619,7 @@ function leaveVSRoom() {
   clearTimeout(vsRoundTimer); vsRoundTimer = null; vsRoundFinished = false;
   const socket = vsSocket;
   vsSocket = null; vsRoomCode = ''; vsClientId = null; vsIsHost = false;
+  vsHostCollisions = false;
   vsPlayers = {}; vsLocalSlot = null; vsWinnerId = null; setVSStatus('');
   vsScores = {}; vsCurrentRound = 1; vsLastSequence = 0;
   socket?.close();
@@ -551,7 +669,7 @@ function handleVSEvent(event, payload) {
   else if (event === 'place_bomb') applyVSBombPlacement(payload);
   else if (event === 'bomb_explode') explodeVSBomb(payload);
   else if (event === 'powerup_taken') applyVSPowerup(payload);
-  else if (event === 'player_hit' && payload.senderId === payload.playerId) eliminateVSPlayer(payload.playerId);
+  else if (event === 'player_hit' && (vsHostCollisions || payload.senderId === payload.playerId)) eliminateVSPlayer(payload.playerId);
   else if (event === 'round_over') handleVSRoundOver(payload);
   else if (event === 'winner') finishVSGame(payload.winnerId || null, payload.vsScores);
 }
@@ -592,7 +710,7 @@ function connectVSRoom(code, host) {
     if (vsSocket !== socket) return;
     socket.send(JSON.stringify({
       type: host ? 'create' : 'join', code, roundsIndex: vsRoundsIndex,
-      username: getArcadeUsername(), character: getVSCharacterKey()
+      username: getArcadeUsername(), character: getVSCharacterKey(), hostCollisions: true
     }));
   });
   socket.addEventListener('close', disconnect);
@@ -636,7 +754,7 @@ function connectVSRoom(code, host) {
 function removeVSPlayer(clientId) {
   if (!vsPlayers[clientId] || clientId === vsClientId) return;
   delete vsPlayers[clientId];
-  if (state === 'VS_PLAYING') checkVSWinner();
+  if (state === 'VS_PLAYING' && !vsHostCollisions) checkVSWinner();
 }
 
 function createVSRoom() { connectVSRoom('', true); }
@@ -708,8 +826,9 @@ function startNextVSRound() {
   sendVSEvent('game_start');
 }
 
-function applyVSGameStart({ players, roundsIndex, round, vsScores: scores, seed }) {
+function applyVSGameStart({ players, roundsIndex, round, vsScores: scores, seed, hostCollisions }) {
   clearTimeout(vsRoundTimer); vsRoundTimer = null; vsRoundFinished = false; setVSStatus('');
+  vsHostCollisions = hostCollisions === true;
   gameMode = 'vs'; vsRoundsIndex = roundsIndex; vsCurrentRound = round; vsScores = scores;
   ({ map, blockData } = generateVSMap(seed));
   bombs = []; explosions = []; powerups = []; enemies = []; vsWinnerId = null;
@@ -789,14 +908,18 @@ function explodeVSBomb({ bombId, ownerId, cells, drops = [] }) {
   powerups.push(...drops);
   explosions.push({ cells, timer: 20, ownerId });
   playSound('explode'); triggerShake(8, 4);
+}
 
-  const local = vsPlayers[vsClientId];
-  if (local?.alive && player.invTimer <= 0) {
-    const pgx = Math.floor(player.x / CELL_SIZE), pgy = Math.floor(player.y / CELL_SIZE);
-    if (cells.some(c => c.gx === pgx && c.gy === pgy)) {
-      sendVSEvent('player_hit', { playerId: vsClientId, attackerId: ownerId });
-      eliminateVSPlayer(vsClientId);
-    }
+function applyVSFlameDamage() {
+  if (player.invTimer > 0 || !explosions.length || (vsHostCollisions && !vsIsHost)) return;
+  const targets = vsHostCollisions ? Object.values(vsPlayers) : [vsPlayers[vsClientId]];
+  for (const target of targets) {
+    if (!target?.alive) continue;
+    const gx = Math.floor(target.x / CELL_SIZE), gy = Math.floor(target.y / CELL_SIZE);
+    const flame = explosions.find(ex => ex.timer > 0 && ex.cells.some(cell => cell.gx === gx && cell.gy === gy));
+    if (!flame) continue;
+    sendVSEvent('player_hit', { playerId: target.id, attackerId: flame.ownerId });
+    eliminateVSPlayer(target.id);
   }
 }
 
@@ -804,14 +927,14 @@ function eliminateVSPlayer(playerId) {
   const target = vsPlayers[playerId]; if (!target || !target.alive) return;
   target.alive = false;
   if (playerId === vsClientId) playSound('fail');
-  checkVSWinner();
+  if (!vsHostCollisions) checkVSWinner();
 }
 
 function checkVSWinner() {
   if (!vsIsHost || state !== 'VS_PLAYING' || vsRoundFinished || vsRoundTimer !== null) return;
   if (Object.values(vsPlayers).filter(player => player.alive).length > 1) return;
-  // Lascia arrivare i KO della stessa esplosione prima di assegnare il round.
-  vsRoundTimer = setTimeout(settleVSRound, 350);
+  if (vsHostCollisions) settleVSRound();
+  else vsRoundTimer = setTimeout(settleVSRound, 350); // Compatibilità con il relay precedente.
 }
 
 function settleVSRound() {
@@ -882,6 +1005,9 @@ function updateVSGame() {
     }
   });
   bombs = bombs.filter(b => !b.exploded);
+  applyVSFlameDamage();
+  if (vsHostCollisions) checkVSWinner();
+  if (vsRoundFinished) return;
   explosions.forEach(ex => ex.timer--);
   explosions = explosions.filter(ex => ex.timer > 0);
 
@@ -918,23 +1044,48 @@ function saveScore(finalScore, { countGame = true } = {}) {
   if (storyScoreSubmission) return storyScoreSubmission;
   if (finalScore <= 0) return storyScoreQueue;
   hiScore = Math.max(hiScore, finalScore);
-  storyScoreSubmission = storyScoreQueue.then(() => ArcadeScoreManager.saveGameScore({
-    gameKey: 'cyberRun', score: finalScore, countGame
-  })).catch(error => console.warn('Salvataggio punti non riuscito:', error));
-  storyScoreQueue = storyScoreSubmission;
-  return storyScoreSubmission;
+  if (storyScoreEvent?.finalScore !== finalScore || storyScoreEvent?.countGame !== countGame) {
+    storyScoreEvent = { finalScore, countGame, eventId: ArcadeApi.createEventId() };
+  }
+  const { eventId } = storyScoreEvent;
+  const submission = storyScoreQueue.then(() => ArcadeScoreManager.saveGameScore({
+    gameKey: 'cyberRun', score: finalScore, countGame, eventId
+  }));
+  storyScoreSubmission = submission;
+  storyScoreQueue = submission.catch(error => {
+    if (storyScoreSubmission === submission) storyScoreSubmission = null;
+    console.warn('Salvataggio punti non riuscito:', error);
+  });
+  return submission;
+}
+
+async function confirmScoreSubmission(options) {
+  try {
+    const submitted = await waitForStoryService(saveScore(score, options).then(() => true), 3500);
+    return submitted === true || window.confirm('L’invio del punteggio è ancora in corso. Vuoi continuare comunque?');
+  } catch (_) {
+    return window.confirm('Non è stato possibile conservare il punteggio. Vuoi continuare comunque?');
+  }
 }
 
 async function exitGame() {
   if (gameMode === 'vs') await leaveVSRoom();
-  await ensureStoryReset();
-  await storyScoreQueue;
+  if (state === 'VICTORY' || state === 'gameover') {
+    if (!(await confirmScoreSubmission())) throw new Error('Invio punteggio non riuscito.');
+    await ensureStoryReset();
+  }
   ArcadeGameShell.navigateToHub();
 }
 
 async function ensureStoryReset() {
-  await storySaveQueue;
-  if (storyResetPending && !(await deleteStorySave())) throw new Error('Impossibile chiudere il salvataggio della partita.');
+  if (!storyRun || storyResetPendingOwnerId !== storyRun.ownerId || storyWithoutSave) return;
+  const pending = await waitForStoryService(storySaveQueue);
+  if (storyResetPendingOwnerId !== storyRun.ownerId) return;
+  if (pending === false && await waitForStoryService(deleteStorySave())) return;
+  if (!window.confirm('Il salvataggio precedente non è stato chiuso. Vuoi continuare comunque?')) {
+    throw new Error('Impossibile chiudere il salvataggio della partita.');
+  }
+  storyWithoutSave = true;
 }
 
 let state = 'COVER', score = 0, hiScore = 0;
@@ -1123,7 +1274,7 @@ let storyBlocksWithoutDrop = 0;
 let player = { x: 1.5 * CELL_SIZE, y: 1.5 * CELL_SIZE, w: 12, h: 12, maxBombs: 1, bombRange: 1, speed: 2.1, isMoving: false, facingLeft: false, invTimer: 0 };
 
 function startGame() {
-  storyScoreSubmission = null; score = 0; lives = 3; level = 1; currentEraIndex = 1; storyBlocksWithoutDrop = 0;
+  storyScoreSubmission = null; storyScoreEvent = null; score = 0; lives = 3; level = 1; currentEraIndex = 1; storyBlocksWithoutDrop = 0;
   saveStoryMessage = ''; resetMovement();
   loadLevel({ skipStorySave: true }); state = 'ERA_INTRO'; saveStoryProgress();
   storyHint = 'PIAZZA UNA BOMBA E ALLONTANATI';
@@ -1160,7 +1311,7 @@ function loadLevel(options = {}) {
   if (isBossLevel) {
     let bossEra = Math.min(5, Math.floor(level / 10)), bossHp = 8 + (bossEra - 1) * 3;
     for (let br = 5; br <= 8; br++) for (let bc = 5; bc <= 8; bc++) { map[br][bc] = 0; blockData[br][bc] = null; }
-    enemies.push({ isBoss: true, era: bossEra, name: ERAS_INFO[bossEra - 1].boss, gx: 5, gy: 6, x: 6 * CELL_SIZE, y: 7 * CELL_SIZE, dirX: 1, dirY: 0, hp: bossHp, maxHp: bossHp, speed: 0.78 + bossEra * 0.08, hitTimer: 0, burstTimer: 0 });
+    enemies.push({ id: 0, isBoss: true, era: bossEra, name: ERAS_INFO[bossEra - 1].boss, gx: 5, gy: 6, x: 6 * CELL_SIZE, y: 7 * CELL_SIZE, dirX: 1, dirY: 0, hp: bossHp, maxHp: bossHp, speed: 0.78 + bossEra * 0.08, hitTimer: 0, burstTimer: 0 });
   } else {
     let emptyCells = [];
     for (let r = 1; r < ROWS - 1; r++) for (let c = 1; c < COLS - 1; c++) if (map[r][c] === 0 && !(r <= 3 && c <= 3)) emptyCells.push({ r, c });
@@ -1173,7 +1324,7 @@ function loadLevel(options = {}) {
       // Dal livello 3 almeno un nemico corazzato è sempre presente: non dipende più dalla fortuna.
       let isGuaranteedArmored = level >= 3 && i === 0;
       let enemyHp = (isGuaranteedArmored || Math.random() < (0.08 + Math.min(level * 0.01, 0.30))) ? 2 : 1;
-      enemies.push({ isBoss: false, era: mType, gx: ec, gy: er, x: ec * CELL_SIZE + CELL_SIZE / 2, y: er * CELL_SIZE + CELL_SIZE / 2, dirX: Math.random() < 0.5 ? 1 : -1, dirY: 0, hp: enemyHp, maxHp: enemyHp, hitTimer: 0, speed: 0.82 + mType * 0.08 + Math.min(level * 0.006, 0.28) });
+      enemies.push({ id: i, isBoss: false, era: mType, gx: ec, gy: er, x: ec * CELL_SIZE + CELL_SIZE / 2, y: er * CELL_SIZE + CELL_SIZE / 2, dirX: Math.random() < 0.5 ? 1 : -1, dirY: 0, hp: enemyHp, maxHp: enemyHp, hitTimer: 0, speed: 0.82 + mType * 0.08 + Math.min(level * 0.006, 0.28) });
     }
   }
   if (gameMode === 'story' && !options.skipStorySave) saveStoryProgress();
@@ -1220,7 +1371,7 @@ function triggerExplosion(b) {
       }
     }
   });
-  explosions.push({ cells: fireCells, timer: 20 });
+  explosions.push({ cells: fireCells, timer: 20, hitEnemyIds: [] });
 }
 
 function overlapsTile(px, py, pw, ph, gx, gy) {
@@ -1369,11 +1520,13 @@ function updateBombsAndExplosions() {
   for (let i = explosions.length - 1; i >= 0; i--) {
     let ex = explosions[i]; if (!ex) continue;
     ex.timer--;
+    const hitEnemyIds = ex.hitEnemyIds ??= [];
     for (let cell of ex.cells) {
       for (let eIdx = enemies.length - 1; eIdx >= 0; eIdx--) {
         let e = enemies[eIdx]; if (!e) continue;
         let isHit = e.isBoss ? (cell.gx * CELL_SIZE + CELL_SIZE / 2 >= e.x - CELL_SIZE && cell.gx * CELL_SIZE + CELL_SIZE / 2 <= e.x + CELL_SIZE && cell.gy * CELL_SIZE + CELL_SIZE / 2 >= e.y - CELL_SIZE && cell.gy * CELL_SIZE + CELL_SIZE / 2 <= e.y + CELL_SIZE) : (Math.floor(e.x / CELL_SIZE) === cell.gx && Math.floor(e.y / CELL_SIZE) === cell.gy);
-        if (isHit && (!e.hitTimer || e.hitTimer <= 0)) {
+        if (isHit && (!e.hitTimer || e.hitTimer <= 0) && !hitEnemyIds.includes(e.id)) {
+          hitEnemyIds.push(e.id);
           e.hp--; e.hitTimer = e.isBoss ? 22 : 18;
           if (e.hp > 0) { playSound('hit_block'); triggerShake(e.isBoss ? 12 : 6, e.isBoss ? 6 : 3); }
           else {
@@ -1411,10 +1564,11 @@ function updateBombsAndExplosions() {
 }
 
 function finishStory(endState) {
-  void deleteStorySave();
+  if (!storyWithoutSave) void deleteStorySave();
   state = endState;
   saveScore(score);
   ArcadeGameShell.showEndActions({ onRetry: async () => {
+    if (!(await confirmScoreSubmission())) throw new Error('Invio punteggio non riuscito.');
     await ensureStoryReset();
     state = 'CHAR_SELECT';
   }, onExit: exitGame });
@@ -1927,8 +2081,9 @@ function drawScreens() {
     drawMenuPanel(31, 57, W - 62, 294);
     drawMenuText('IN PAUSA', W / 2, 86, headingFont(35), menuColors.paper);
     drawVSButton(55, 120, W - 110, 50, 'RIPRENDI', true, menuColors.gold);
-    drawVSButton(55, 185, W - 110, 50, 'SALVA PARTITA', false, menuColors.cyan);
-    drawVSButton(55, 250, W - 110, 50, 'SALVA ED ESCI', false, menuColors.cyan);
+    if (storyWithoutSave) drawMenuText('PARTITA SENZA SALVATAGGIO', W / 2, 210, labelFont(13), menuColors.muted);
+    else drawVSButton(55, 185, W - 110, 50, 'SALVA PARTITA', false, menuColors.cyan);
+    drawVSButton(55, 250, W - 110, 50, storyWithoutSave ? 'ESCI' : 'SALVA ED ESCI', false, menuColors.cyan);
     drawWrappedText(saveStoryMessage, W / 2, 326, W - 88, 14, labelFont(13), menuColors.cyan);
     return;
   }

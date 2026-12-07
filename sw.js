@@ -1,5 +1,13 @@
-const CACHE = 'acting-arcade-shell-v5';
-const SHELL = ['./index.html', './landing/start.css', './landing/start.js', './shared/js/arcade-api.js', './manifest.json', './assets/icon.png', './assets/hub/logo.png'];
+const CACHE = 'acting-arcade-shell-v6';
+const SHELL = [
+  './index.html', './landing/start.css?v=20261207', './landing/start.js?v=20261207',
+  './shared/css/arcade-ui.css?v=20261207', './shared/js/arcade-api.js?v=20261207',
+  './shared/js/score-manager.js?v=20261207', './manifest.json',
+  './assets/icon.png', './assets/hub/logo.png', './assets/hub/sfondostart.png', './assets/hub/player/tommi.png'
+];
+const PAGE_PATH = /^(?:(?:hub|games\/(?:deadline-drive|feedback-invaders|file-bomber|pixel-punch))\/)?(?:index\.html)?$/;
+const CODE_PATH = /^(?:landing|shared|hub|games)\/.*\.(?:css|js)$/i;
+const MEDIA_PATH = /^(?:assets\/|games\/[^/]+\/assets\/).*\.(?:aac|gif|ico|jpe?g|m4a|mp3|mp4|ogg|png|svg|wav|webm|webp|woff2?)$/i;
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -11,23 +19,40 @@ self.addEventListener('activate', event => {
     .map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 
+function offlinePage() {
+  const home = new URL('index.html', self.registration.scope).href;
+  return new Response(`<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acting Arcade</title><style>body{margin:0;display:grid;min-height:100vh;place-items:center;background:#090918;color:white;font:16px system-ui}main{max-width:28rem;padding:1.5rem}a{color:#00f3ff;margin-right:1rem}</style><main><h1>Arcade non disponibile</h1><p>Questa pagina non è disponibile sul dispositivo. Riprova quando torna la connessione.</p><a href="">Riprova</a><a href="${home}">Torna alla home</a></main></html>`, {
+    status: 503,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
+  });
+}
+
 self.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin || !url.href.startsWith(self.registration.scope)) return;
-  const relativePath = url.pathname.slice(new URL(self.registration.scope).pathname.length);
-  if (relativePath.startsWith('api/') || relativePath.startsWith('arcade-ws')) return;
-  const staticFile = /^(?:(?:landing|shared|hub|games)\/.*\.(?:html|css|js)|index\.html|manifest\.json|assets\/(?:icon\.png|hub\/(?:logo|sfondostart)\.png))$/.test(relativePath);
-  if (!staticFile && request.mode !== 'navigate') return;
+  if (request.headers.has('Range')) return;
 
+  const relativePath = url.pathname.slice(new URL(self.registration.scope).pathname.length);
+  const navigation = request.mode === 'navigate' && PAGE_PATH.test(relativePath);
+  if (!navigation && !CODE_PATH.test(relativePath) && !MEDIA_PATH.test(relativePath) && relativePath !== 'manifest.json') return;
+
+  const pagePath = relativePath === '' || relativePath.endsWith('/') ? `${relativePath}index.html` : relativePath;
+  const cacheKey = navigation ? new URL(pagePath, self.registration.scope).href : request;
   event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
+    const cache = await caches.open(CACHE).catch(() => null);
+    let response;
     try {
-      const response = await fetch(request);
-      if (response.ok && response.type === 'basic') await cache.put(request, response.clone()).catch(() => {});
-      return response;
-    } catch (error) {
-      return (await cache.match(request)) || new Response('Arcade non disponibile. Riprova con una connessione.', { status: 503 });
-    }
+      response = await fetch(request);
+      if (response.status < 500) {
+        if (cache && response.status === 200 && response.type === 'basic') {
+          event.waitUntil(cache.put(cacheKey, response.clone()).catch(() => {}));
+        }
+        return response;
+      }
+    } catch { /* La pagina o la risorsa potrebbe essere già in cache. */ }
+
+    const cached = await cache?.match(cacheKey).catch(() => null);
+    return cached || (navigation ? offlinePage() : response || new Response('', { status: 503 }));
   })());
 });

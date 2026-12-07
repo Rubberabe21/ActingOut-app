@@ -4,20 +4,38 @@
 
   // Usa il mixer condiviso: BGM 0,35 e SFX 0,85, come negli altri giochi.
   const AudioManager = window.AudioManager;
-  let scoreSaveQueue = Promise.resolve();
   ArcadeApi.getSession().catch(error => console.warn('[PixelPunch] Sessione non disponibile:', error));
 
-  async function savePixelPunchScore(score) {
-    if (!window.ArcadeScoreManager || score <= 0) return;
-    try {
-      await ArcadeScoreManager.saveGameScore({ gameKey: 'pixelPunch', score });
-    } catch (error) {
-      console.warn('[PixelPunch] Salvataggio punteggio non riuscito:', error);
+  function savePixelPunchScore({ score, scoreRun }) {
+    if (score <= 0) return Promise.resolve();
+    if (!scoreRun.task) {
+      scoreRun.task = Promise.resolve().then(() => {
+        scoreRun.eventId ??= ArcadeApi.createEventId?.() || crypto.randomUUID();
+        return ArcadeScoreManager.saveGameScore({ gameKey: 'pixelPunch', score, eventId: scoreRun.eventId });
+      }).catch(error => {
+        scoreRun.task = null;
+        throw error;
+      });
     }
+    return scoreRun.task;
   }
 
   function exitPixelPunch() {
-    return scoreSaveQueue.then(() => { window.location.href = '../../hub/index.html'; });
+    window.location.href = '../../hub/index.html';
+  }
+
+  function leavePixelPunchScene(scene, navigate, restore) {
+    if (scene.navigationTask) return scene.navigationTask;
+    scene.navigationTask = savePixelPunchScore(scene).then(navigate).catch(error => {
+      scene.navigationTask = null;
+      restore?.();
+      throw error;
+    });
+    return scene.navigationTask;
+  }
+
+  function reportScoreSaveFailure(error) {
+    console.warn('[PixelPunch] Salvataggio punteggio non riuscito:', error);
   }
 
   function playSfx(path) {
@@ -93,6 +111,20 @@
     return punchText(scene, x, y, value, size, {
       fontFamily: PUNCH_STYLE.display, fontStyle: '800', ...style
     });
+  }
+
+  function bindIntermissionActions(scene, advance) {
+    scene.actionHandler = ({ detail: action }) => {
+      if (scene.started || scene.navigationTask) return;
+      if (action === 'menu' || action === 'exit') {
+        const navigate = action === 'menu' ? () => scene.scene.start('SelectScene') : exitPixelPunch;
+        leavePixelPunchScene(scene, navigate).catch(reportScoreSaveFailure);
+      } else {
+        advance(action);
+      }
+    };
+    window.addEventListener('pixelpunch-action', scene.actionHandler);
+    scene.events.once('shutdown', () => window.removeEventListener('pixelpunch-action', scene.actionHandler));
   }
 
   function punchBackdrop(scene) {
@@ -632,6 +664,8 @@
       this.character = data.character || 'cristina';
       this.stage = Phaser.Math.Clamp(data.stage || 1, 1, 5);
       this.score = data.score || 0;
+      this.scoreRun = data.scoreRun ?? {};
+      this.navigationTask = null;
     }
 
     create() {
@@ -644,25 +678,21 @@
       punchText(this, 45, 235, story.text, 21, { lineSpacing: 6, wordWrap: { width: W - 90 } });
       punchButton(this, W / 2, H - 44, W - 48, 62, 'INIZIA ►', () => this.startScenario());
       this.started = false;
-      this.actionHandler = event => {
-        if (event.detail === 'menu') this.scene.start('SelectScene');
-        else if (event.detail === 'exit') exitPixelPunch();
-        else if (event.detail === 'attack' || event.detail === 'special') this.startScenario();
-      };
-      window.addEventListener('pixelpunch-action', this.actionHandler);
-      this.events.once('shutdown', () => window.removeEventListener('pixelpunch-action', this.actionHandler));
+      bindIntermissionActions(this, action => {
+        if (action === 'attack' || action === 'special') this.startScenario();
+      });
       this.input.keyboard.on('keydown-SPACE', () => this.startScenario());
       this.input.keyboard.on('keydown-ENTER', () => this.startScenario());
     }
 
     startScenario() {
-      if (this.started || optionsVisible()) return;
+      if (this.started || this.navigationTask || optionsVisible()) return;
       this.started = true;
       playSfx('../../assets/audio/sfx_select.mp3');
       const pool = Phaser.Utils.Array.Shuffle(availablePowerups(this.stage));
       const dropPowerKeys = pool.slice(0, 4).map(power => power.key);
       const offers = this.stage === 1 ? [] : pool.filter(power => this.score >= getShopPrice(power, this.stage)).slice(0, 2);
-      const stageData = { character: this.character, stage: this.stage, score: this.score, dropPowerKeys };
+      const stageData = { character: this.character, stage: this.stage, score: this.score, scoreRun: this.scoreRun, dropPowerKeys };
       if (offers.length) this.scene.start('PowerShopScene', { ...stageData, offers });
       else this.scene.start('EnemyBriefingScene', stageData);
     }
@@ -675,6 +705,8 @@
       this.character = data.character;
       this.stage = data.stage;
       this.score = data.score;
+      this.scoreRun = data.scoreRun;
+      this.navigationTask = null;
       this.dropPowerKeys = data.dropPowerKeys;
       this.offers = data.offers;
       this.started = false;
@@ -715,13 +747,9 @@
       this.showSelection();
       punchText(this, W / 2, 479, 'TOCCA UN BOOST PER ACQUISTARLO', 18).setOrigin(.5);
 
-      this.actionHandler = event => {
-        if (event.detail === 'menu') this.scene.start('SelectScene');
-        else if (event.detail === 'exit') exitPixelPunch();
-        else if (event.detail === 'attack') this.confirmChoice(this.selectedIndex);
-      };
-      window.addEventListener('pixelpunch-action', this.actionHandler);
-      this.events.once('shutdown', () => window.removeEventListener('pixelpunch-action', this.actionHandler));
+      bindIntermissionActions(this, action => {
+        if (action === 'attack') this.confirmChoice(this.selectedIndex);
+      });
       this.input.keyboard.on('keydown-LEFT', () => this.navigate(-1));
       this.input.keyboard.on('keydown-RIGHT', () => this.navigate(1));
       this.input.keyboard.on('keydown-A', () => this.navigate(-1));
@@ -740,7 +768,7 @@
     }
 
     navigate(direction) {
-      if (this.started || optionsVisible()) return;
+      if (this.started || this.navigationTask || optionsVisible()) return;
       const count = this.choices.length;
       this.selectedIndex = (this.selectedIndex + direction + count) % count;
       this.showSelection();
@@ -756,7 +784,7 @@
     }
 
     confirmChoice(index) {
-      if (this.started || optionsVisible()) return;
+      if (this.started || this.navigationTask || optionsVisible()) return;
       const power = this.offers[index];
       if (power) {
         const cost = getShopPrice(power, this.stage);
@@ -766,7 +794,7 @@
       }
       this.started = true;
       this.scene.start('EnemyBriefingScene', {
-        character: this.character, stage: this.stage, score: this.score,
+        character: this.character, stage: this.stage, score: this.score, scoreRun: this.scoreRun,
         stagePower: power?.key ?? null, dropPowerKeys: this.dropPowerKeys
       });
     }
@@ -780,6 +808,8 @@
       this.character = data.character || 'cristina';
       this.stage = Phaser.Math.Clamp(data.stage || 1, 1, 5);
       this.score = data.score || 0;
+      this.scoreRun = data.scoreRun;
+      this.navigationTask = null;
       this.stagePower = data.stagePower || null;
       this.dropPowerKeys = data.dropPowerKeys || [];
       this.started = false;
@@ -814,23 +844,19 @@
 
       punchButton(this, W / 2, 466, W - 48, 62, 'ENTRA IN AZIONE ►', () => this.startGame());
 
-      this.actionHandler = event => {
-        if (event.detail === 'menu') this.scene.start('SelectScene');
-        else if (event.detail === 'exit') exitPixelPunch();
-        else if (event.detail === 'attack' || event.detail === 'special') this.startGame();
-      };
-      window.addEventListener('pixelpunch-action', this.actionHandler);
-      this.events.once('shutdown', () => window.removeEventListener('pixelpunch-action', this.actionHandler));
+      bindIntermissionActions(this, action => {
+        if (action === 'attack' || action === 'special') this.startGame();
+      });
       this.input.keyboard.on('keydown-SPACE', () => this.startGame());
       this.input.keyboard.on('keydown-ENTER', () => this.startGame());
     }
 
     startGame() {
-      if (this.started || optionsVisible()) return;
+      if (this.started || this.navigationTask || optionsVisible()) return;
       this.started = true;
       playSfx('../../assets/audio/sfx_select.mp3');
       this.scene.start('GameScene', {
-        character: this.character, stage: this.stage, score: this.score,
+        character: this.character, stage: this.stage, score: this.score, scoreRun: this.scoreRun,
         stagePower: this.stagePower, dropPowerKeys: this.dropPowerKeys
       });
     }
@@ -844,6 +870,7 @@
       this.playerStats = PLAYERS.find(p => p.key === this.character) || PLAYERS[0];
       this.stage = Phaser.Math.Clamp(data.stage || 1, 1, 5);
       this.score = data.score || 0;
+      this.scoreRun = data.scoreRun;
       this.stagePower = data.stagePower || null;
       this.dropPowerKeys = data.dropPowerKeys || [];
       this.hp = 100;
@@ -866,7 +893,6 @@
       this.comboStep = 0;
       this.comboExpires = 0;
       this.specialReadyAt = 0;
-      this.scoreSaveTask = null;
       this.navigationTask = null;
       this.bossHazards = [];
       this.activePowers = {};
@@ -1337,7 +1363,7 @@
     }
 
     resumeGame() {
-      if (!this.isPausedState || this.optionsOpen) return;
+      if (!this.isPausedState || this.optionsOpen || this.navigationTask) return;
       this.isPausedState = false;
       this.physics.resume();
       this.time.paused = false;
@@ -1375,25 +1401,17 @@
       else if (action === 'pause-toggle') this.togglePause();
       else if (action === 'pause') this.pauseGame();
       else if (action === 'resume') this.resumeGame();
-      else if (action === 'menu') this.returnToMenu();
-      else if (action === 'exit') this.exitToHub();
-      else if (action === 'story' || action === 'rules') {
-        this.registry.set('pixelPunchMenuPage', action);
+      else if (action === 'exit') this.exitToHub().catch(reportScoreSaveFailure);
+      else if (action === 'menu' || action === 'story' || action === 'rules') {
+        this.returnToMenu(action).catch(reportScoreSaveFailure);
+      }
+    }
+
+    returnToMenu(page = 'menu') {
+      return this.leaveGame(() => {
+        if (page !== 'menu') this.registry.set('pixelPunchMenuPage', page);
         this.scene.start('SelectScene');
-      }
-    }
-
-    saveScore() {
-      if (!this.scoreSaveTask) {
-        const score = this.score;
-        this.scoreSaveTask = scoreSaveQueue.then(() => savePixelPunchScore(score));
-        scoreSaveQueue = this.scoreSaveTask;
-      }
-      return this.scoreSaveTask;
-    }
-
-    returnToMenu() {
-      return this.leaveGame(() => this.scene.start('SelectScene'));
+      });
     }
 
     exitToHub() {
@@ -1403,14 +1421,15 @@
     leaveGame(navigate) {
       if (this.navigationTask) return this.navigationTask;
       const wasPaused = this.isPausedState;
+      const clockWasPaused = this.time.paused;
       this.stopGuard();
       this.pauseGame(false);
-      this.navigationTask = this.saveScore().then(navigate).catch(error => {
-        this.navigationTask = null;
+      // Durante lo stacco fra i livelli, impedisce che il timer apra lo scenario successivo.
+      this.time.paused = true;
+      return leavePixelPunchScene(this, navigate, () => {
         if (!wasPaused) this.resumeGame();
-        throw error;
+        this.time.paused = clockWasPaused;
       });
-      return this.navigationTask;
     }
 
     update(_time, delta) {
@@ -2175,33 +2194,35 @@
       this.stageEnded = true; this.player.setVelocity(0); this.showBanner('stageclear', 1250);
       playSfx('../../assets/audio/sfx_win.mp3');
       this.time.delayedCall(1750, () => {
-        if (this.stage < 5) this.scene.start('ScenarioIntroScene', { character: this.character, stage: this.stage + 1, score: this.score });
+        if (this.stage < 5) this.scene.start('ScenarioIntroScene', {
+          character: this.character, stage: this.stage + 1, score: this.score, scoreRun: this.scoreRun
+        });
         else this.showFinalVictory();
       });
     }
 
     showFinalVictory() {
-      this.saveScore();
       playSfx('../../assets/audio/sfx_win.mp3');
       this.cameras.main.setScroll(0, 0);
       punchPanel(this, W / 2, 213, 358, 178).setScrollFactor(0).setDepth(13001);
       punchTitle(this, W / 2, 211, 'PIXEL PUNCH\nCOMPLETATO!', 45, { align: 'center', color: PUNCH_STYLE.accentHex })
         .setOrigin(.5).setScrollFactor(0).setDepth(13002);
-      ArcadeGameShell.showEndActions({ onRetry: () => this.scene.start('SelectScene'), onExit: () => this.exitToHub() });
+      ArcadeGameShell.showEndActions({ onRetry: () => this.returnToMenu(), onExit: () => this.exitToHub() });
+      savePixelPunchScore(this).catch(reportScoreSaveFailure);
     }
 
     gameOver() {
       if (this.stageEnded) return;
       this.stageEnded = true; this.player.setVelocity(0); this.player.play(`${this.character}_ko`, true);
       this.playFrameEffect('dustcloud', this.player.x, this.player.y - 10 * COMBAT_SCALE, { scale: 0.38, grow: 1.7, duration: 460 });
-      this.saveScore();
       playSfx('../../assets/audio/sfx_gameover.mp3');
       const shade = this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.72).setScrollFactor(0).setDepth(12500);
       const over = fitImage(this.add.image(W / 2, H / 2, 'gameover'), W * 0.9, H * 0.35).setScrollFactor(0).setDepth(12501);
       ArcadeGameShell.showEndActions({
-        onRetry: () => this.scene.start('ScenarioIntroScene', { character: this.character, stage: 1, score: 0 }),
+        onRetry: () => this.leaveGame(() => this.scene.start('ScenarioIntroScene', { character: this.character, stage: 1, score: 0 })),
         onExit: () => this.exitToHub()
       });
+      savePixelPunchScore(this).catch(reportScoreSaveFailure);
       void shade; void over;
     }
 
@@ -2244,11 +2265,7 @@
     updateCooldown(time) {
       const superMultiplier = this.isPowerActive('supercharge') ? (this.stagePower === 'supercharge' ? 0.65 : 0) : 1;
       const cd = SPECIAL_COOLDOWN * (this.playerStats.cdMult || 1.0) * superMultiplier;
-      if (cd === 0) {
-        this.specialBar.width = 86;
-        return;
-      }
-      const progress = Phaser.Math.Clamp(1 - (this.specialReadyAt - time) / cd, 0, 1);
+      const progress = cd === 0 ? 1 : Phaser.Math.Clamp(1 - (this.specialReadyAt - time) / cd, 0, 1);
       this.specialBar.width = 86 * progress;
       const fill = document.getElementById('specialFill');
       if (fill) fill.style.height = `${Math.round(progress * 100)}%`;

@@ -121,9 +121,12 @@ function writeCookie(string $token, int $expires): void
 
 function createGuestSession(PDO $db, ?array $oldSession = null): array
 {
-    throttle($db, 'guest:' . remoteAddress(), 120);
+    if ($oldSession === null) {
+        throttle($db, 'guest:' . remoteAddress(), 120);
+    }
     [$user, $cookie] = transaction($db, static function () use ($db, $oldSession): array {
         if ($oldSession !== null) {
+            lockSessionUser($db, $oldSession);
             query($db, 'DELETE FROM arcade_sessions WHERE token_hash = ?', [$oldSession['hash']]);
         }
         $user = insertGuest($db);
@@ -239,11 +242,12 @@ function logIn(PDO $db, ?array $session, array $body): array
     throttle($db, 'login-ip:' . remoteAddress(), 80);
     throttle($db, 'login-email:' . $email, 12);
 
-    [$user, $cookie] = transaction($db, static function () use ($db, $session, $email): array {
+    [$user, $cookie, $mergedGuestId] = transaction($db, static function () use ($db, $session, $email): array {
         $user = query($db, 'SELECT * FROM arcade_users WHERE email = ? FOR UPDATE', [$email])->fetch();
         if (!$user) {
             throw new ApiError(401, 'INVALID_CREDENTIALS', 'Nessun account associato a questa email.');
         }
+        $mergedGuestId = null;
         if ($session !== null) {
             if ($session['user']['email'] === null) {
                 $guest = lockUser($db, $session['user']['id']);
@@ -251,15 +255,16 @@ function logIn(PDO $db, ?array $session, array $body): array
                     && query($db, 'SELECT 1 FROM arcade_sessions WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP() FOR UPDATE',
                         [$session['hash']])->fetchColumn()) {
                     mergeGuestProgress($db, $user['id'], $guest['id']);
+                    $mergedGuestId = $guest['id'];
                     $user = lockUser($db, $user['id']);
                 }
             }
             query($db, 'DELETE FROM arcade_sessions WHERE token_hash = ?', [$session['hash']]);
         }
-        return [$user, insertSession($db, $user)];
+        return [$user, insertSession($db, $user), $mergedGuestId];
     });
     writeCookie(...$cookie);
-    return ['user' => publicUser($user)];
+    return ['user' => publicUser($user), 'mergedGuestId' => $mergedGuestId];
 }
 
 function logOut(PDO $db, ?array $session): array

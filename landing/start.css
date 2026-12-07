@@ -33,3 +33,11 @@ button:focus-visible, input:focus-visible { outline: 3px solid #fff600; outline-
   .logo { animation: none; }
   .crop img.pose-animated { animation-duration: 0.001s; }
 }
+
+@media (hover: none) and (pointer: coarse) {
+  #landing {
+    background-image:
+      linear-gradient(var(--arcade-edge-color), #0004 24%, #000b),
+      url("../assets/hub/sfondostart.png");
+  }
+}

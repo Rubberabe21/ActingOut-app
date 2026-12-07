@@ -103,7 +103,11 @@ function createRealtimeServer({ origin, path = '/arcade-ws' }) {
     const usedSlots = new Set(Array.from(room.members.values(), item => item.slotIndex));
     const slotIndex = Array.from({ length: MAX_PLAYERS }, (_, index) => index).find(index => !usedSlots.has(index));
     const username = (typeof message.username === 'string' ? message.username.trim().slice(0, 12) : '') || `PLAYER-${id.slice(0, 4)}`;
-    const member = { id, slotIndex, username, character: ALLOWED_CHARACTERS.has(message.character) ? message.character : 'LAURA', ready: false };
+    const member = {
+      id, slotIndex, username,
+      character: ALLOWED_CHARACTERS.has(message.character) ? message.character : 'LAURA',
+      ready: false, hostCollisions: message.hostCollisions === true
+    };
     if (creating) rooms.set(code, room);
     room.members.set(socket, member);
     reply(socket, { type: 'joined', code, id, hostId: room.hostId });
@@ -122,10 +126,14 @@ function createRealtimeServer({ origin, path = '/arcade-ws' }) {
     else room.round++;
     room.stage = 'playing';
     room.seed = randomInt(2 ** 32);
+    room.hostCollisions = players.every(player => player.hostCollisions);
     broadcast(room, {
       type: 'event',
       event: 'game_start',
-      payload: { senderId: room.hostId, round: room.round, seed: room.seed, players, roundsIndex: room.roundsIndex, vsScores: room.scores }
+      payload: {
+        senderId: room.hostId, round: room.round, seed: room.seed, players,
+        roundsIndex: room.roundsIndex, vsScores: room.scores, hostCollisions: room.hostCollisions
+      }
     });
   }
 
@@ -151,6 +159,7 @@ function createRealtimeServer({ origin, path = '/arcade-ws' }) {
       return;
     }
     if (!GAME_EVENTS.has(event) || (HOST_EVENTS.has(event) && !host)) return;
+    if (event === 'player_hit' && room.hostCollisions && !host) return;
     if (room.stage !== 'playing' && !(room.stage === 'break' && event === 'winner')) return;
 
     const eventPayload = validateGamePayload(event, payload, member.id, room);
@@ -265,8 +274,11 @@ function validateGamePayload(event, payload, id, room) {
       };
     case 'powerup_taken':
       return validCell(payload) && validId(playerId) ? { gx, gy, playerId } : null;
-    case 'player_hit':
-      return validId(attackerId) ? { playerId: id, attackerId } : null;
+    case 'player_hit': {
+      const target = room.hostCollisions ? playerId : id;
+      return validId(attackerId) && validId(target) && Object.hasOwn(room.scores, target)
+        ? { playerId: target, attackerId } : null;
+    }
     case 'round_over':
     case 'winner': {
       const key = event === 'winner' ? 'winnerId' : 'roundWinnerId';

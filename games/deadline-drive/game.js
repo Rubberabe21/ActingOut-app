@@ -85,13 +85,14 @@ let resumeAfterSettings = false;
 let helpOpener = null;
 
 btnOpenSettings.onclick = () => {
-  if (gameExitTask || settingsModal.style.display === 'flex') return;
+  if (gameNavigationTask || settingsModal.style.display === 'flex') return;
   resumeAfterSettings = gameState === 'playing';
   if (resumeAfterSettings) pauseGame();
   showSettings();
 };
 
 btnCloseSettings.onclick = () => {
+  if (gameNavigationTask) return;
   ArcadeGameShell.hideModal(settingsModal);
   getAC();
   if (resumeAfterSettings && gameState === 'PAUSE') {
@@ -104,20 +105,19 @@ btnCloseSettings.onclick = () => {
 };
 
 btnMenuTop.onclick = () => {
-  if (gameExitTask) return;
+  if (gameNavigationTask) return;
   getAC();
-  saveScore();
-  clearMovement();
-  resumeAfterSettings = false;
-  gameState = 'COVER';
-  lastMenuAdvanceTime = -Infinity;
-  if (settingsModal.style.display === 'flex') {
-    ArcadeGameShell.hideModal(settingsModal);
-  }
+  leaveRun(() => {
+    clearMovement();
+    resumeAfterSettings = false;
+    gameState = 'COVER';
+    lastMenuAdvanceTime = -Infinity;
+    if (settingsModal.style.display === 'flex') ArcadeGameShell.hideModal(settingsModal);
+  }, btnMenuTop).catch(reportScoreSaveFailure);
 };
 
 btnExitTop.onclick = () => {
-  exitGame().catch(error => console.warn('Uscita non riuscita:', error));
+  exitGame().catch(reportScoreSaveFailure);
 };
 
 function openHelp(title, sections, hint, opener) {
@@ -363,8 +363,8 @@ ArcadeApi.getSession().then(user => {
   highScore = Math.max(highScore, ArcadeScoreManager.normalizeStats(user.stats).deadlineDrive);
 }).catch(error => console.warn('Record non disponibile:', error));
 let scoreSaveTask = null;
-let scoreSaveQueue = Promise.resolve();
-let gameExitTask = null;
+let scoreEventId = null;
+let gameNavigationTask = null;
 let lives = 3;
 let currentLevel = 1;
 let maxReachedLevel = 1;
@@ -456,7 +456,7 @@ function advanceMenuState() {
   } else if (gameState === 'CHAR_SELECT') {
     startGame();
   } else if (gameState === 'gameover') {
-    gameState = 'CHAR_SELECT';
+    retryGame().catch(reportScoreSaveFailure);
   }
 }
 
@@ -575,6 +575,7 @@ function resetPlayer() {
 function startGame() {
   clearMovement();
   scoreSaveTask = null;
+  scoreEventId = null;
   currentTheme = CHARACTERS[CHARACTER_LIST[selectedCharIndex]];
   score = 0;
   frame = 0;
@@ -918,8 +919,8 @@ function hitPlayer() {
   if (lives <= 0) {
     gameState = 'gameover';
     playSound('fail');
-    saveScore();
-    ArcadeGameShell.showEndActions({ onRetry: () => { gameState = 'CHAR_SELECT'; }, onExit: exitGame });
+    saveScore().catch(reportScoreSaveFailure);
+    ArcadeGameShell.showEndActions({ onRetry: retryGame, onExit: exitGame });
   } else {
     const recovered = restoreAutosaveCheckpoint();
     if (!recovered) {
@@ -1213,7 +1214,8 @@ function drawHUD() {
   ctx.textAlign = 'right';
   ctx.fillStyle = DASHBOARD.cream;
   ctx.font = '800 17px ' + DISPLAY_FONT;
-  ctx.fillText('TRACCIA: V' + currentLevel + ' | REC: ' + highScore, CANVAS_W - 12, 19, 222);
+  const trackLevel = activeLanes[player.gy]?.levelNumber ?? currentLevel;
+  ctx.fillText('TRACCIA: V' + trackLevel + ' | REC: ' + highScore, CANVAS_W - 12, 19, 222);
 
   ctx.fillStyle = DASHBOARD.alert;
   ctx.font = '700 16px ' + BODY_FONT;
@@ -1579,7 +1581,7 @@ function queueMove(direction) {
 }
 
 canvas.addEventListener('pointerdown', e => {
-  if (gameExitTask || settingsModal.style.display === 'flex') return;
+  if (gameNavigationTask || settingsModal.style.display === 'flex') return;
   const { x, y } = getCanvasPoint(e);
   if (x < 0 || x > CANVAS_W || y < 0 || y > CANVAS_H) return;
   getAC();
@@ -1618,12 +1620,12 @@ canvas.addEventListener('pointerdown', e => {
   }
 
   if (gameState === 'gameover') {
-    gameState = 'CHAR_SELECT';
+    retryGame().catch(reportScoreSaveFailure);
   }
 });
 
 function handleDirectionPress(direction) {
-  if (gameExitTask || settingsModal.style.display === 'flex') return false;
+  if (gameNavigationTask || settingsModal.style.display === 'flex') return false;
   if (gameState === 'playing') {
     queueMove(direction);
     return true;
@@ -1682,7 +1684,7 @@ const directionByKey = {
 };
 
 window.addEventListener('keydown', e => {
-  if (gameExitTask) return;
+  if (gameNavigationTask) return;
   getAC();
   if (settingsModal.style.display === 'flex') {
     if (e.code === 'Escape') {
@@ -1713,7 +1715,7 @@ window.addEventListener('keydown', e => {
     if (direction === 'right') changeCharacter(1);
     if (confirm) startGame();
   } else if (gameState === 'gameover' && confirm) {
-    gameState = 'CHAR_SELECT';
+    retryGame().catch(reportScoreSaveFailure);
   } else if (gameState === 'playing' && pause) pauseGame();
   else if (gameState === 'PAUSE' && (pause || confirm)) resumeGame();
 });
@@ -1729,28 +1731,47 @@ function keyPressed(code) {
 function saveScore() {
   if (scoreSaveTask) return scoreSaveTask;
   const completedScore = score;
-  if (completedScore <= 0) return scoreSaveQueue;
+  if (completedScore <= 0) return Promise.resolve();
   highScore = Math.max(highScore, completedScore);
 
-  scoreSaveTask = scoreSaveQueue.then(() => ArcadeScoreManager.saveGameScore({
-    gameKey: 'deadlineDrive', score: completedScore
-  })).catch(error => console.warn('Errore durante il salvataggio score:', error));
-  scoreSaveQueue = scoreSaveTask;
+  scoreSaveTask = Promise.resolve().then(() => {
+    scoreEventId ??= ArcadeApi.createEventId();
+    return ArcadeScoreManager.saveGameScore({ gameKey: 'deadlineDrive', score: completedScore, eventId: scoreEventId });
+  }).catch(error => {
+    scoreSaveTask = null;
+    throw error;
+  });
   return scoreSaveTask;
 }
 
+function reportScoreSaveFailure(error) {
+  console.warn('[DeadlineDrive] Salvataggio punteggio non riuscito:', error);
+}
+
+function retryGame() {
+  return leaveRun(() => { gameState = 'CHAR_SELECT'; });
+}
+
 function exitGame() {
-  if (gameExitTask) return gameExitTask;
-  if (gameState === 'playing') pauseGame();
-  btnExitTop.disabled = true;
-  gameExitTask = saveScore()
-    .then(() => ArcadeGameShell.navigateToHub())
+  return leaveRun(() => ArcadeGameShell.navigateToHub(), btnExitTop);
+}
+
+function leaveRun(navigate, button) {
+  if (gameNavigationTask) return gameNavigationTask;
+  const wasPlaying = gameState === 'playing';
+  if (wasPlaying) pauseGame();
+  if (button) button.disabled = true;
+  gameNavigationTask = saveScore()
+    .then(navigate)
     .catch(error => {
-      gameExitTask = null;
-      btnExitTop.disabled = false;
+      if (wasPlaying) resumeGame();
       throw error;
+    })
+    .finally(() => {
+      gameNavigationTask = null;
+      if (button) button.disabled = false;
     });
-  return gameExitTask;
+  return gameNavigationTask;
 }
 
 function update() {

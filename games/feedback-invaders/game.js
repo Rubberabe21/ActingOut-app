@@ -114,15 +114,15 @@ bindGuideButton(btnClosePerks, perksModal, settingsModal, btnOpenPerks);
 
 btnMenuTop.onclick = () => {
   getAC();
-  void saveScore(score);
+  void saveScore(score, { storyCompleted: state === 'victory' }).catch(() => {});
   resetRun();
   modeMenu.hidden = true;
   state = 'COVER';
 };
 
-btnExitTop.onclick = async () => {
+btnExitTop.onclick = () => {
   getAC();
-  await exitGame(score);
+  void exitGame(score).catch(() => {});
 };
 
 // --- PRE-CARICAMENTO ASSETS PNG ---
@@ -239,10 +239,15 @@ const MODE_STORAGE = {
   endless: 'feedbackInvadersEndless'
 };
 let accountStats = ArcadeScoreManager.normalizeStats();
-let endlessUnlocked = false;
+let endlessUnlocked = ArcadeScoreManager.hasPendingStoryCompletion();
+let coverStarting = false;
+let profileReady = false;
+let profileCheck;
+let skippedModeMenu = false;
 let gameMode = 'story';
 let hiScore = readHighScore(gameMode);
 let scoreSaveTask = null;
+let scoreEventId = null;
 let scoreSaveQueue = Promise.resolve();
 let gameExitTask = null;
 
@@ -250,10 +255,15 @@ async function refreshProfileStats() {
   try {
     const user = await ArcadeApi.getSession();
     accountStats = ArcadeScoreManager.normalizeStats(user.stats);
-    endlessUnlocked ||= accountStats.feedbackInvadersStoryCompleted;
+    endlessUnlocked ||= accountStats.feedbackInvadersStoryCompleted || ArcadeScoreManager.hasPendingStoryCompletion(user.id);
     hiScore = Math.max(hiScore, readHighScore(gameMode));
+    if (endlessUnlocked && skippedModeMenu && ['STORY', 'RULES', 'POWERUPS_INFO'].includes(state) && !optionsOpen) {
+      openModeMenu();
+    }
   } catch (error) {
     console.warn('Errore durante l’aggiornamento delle statistiche:', error);
+  } finally {
+    profileReady = true;
   }
 }
 
@@ -268,17 +278,24 @@ function saveScore(finalScore, { storyCompleted = false } = {}) {
   hiScore = Math.max(hiScore, finalScore);
   const gameKey = MODE_STORAGE[gameMode];
   accountStats[gameKey] = Math.max(accountStats[gameKey], finalScore);
-  scoreSaveTask = scoreSaveQueue.then(() => ArcadeScoreManager.saveGameScore({ gameKey, score: finalScore, storyCompleted }))
-    .catch(error => console.warn('Errore durante il salvataggio score:', error));
-  scoreSaveQueue = scoreSaveTask;
-  return scoreSaveTask;
+  scoreEventId ||= ArcadeApi.createEventId();
+  const eventId = scoreEventId;
+  const task = scoreSaveQueue.then(() => ArcadeScoreManager.saveGameScore({
+    gameKey, score: finalScore, storyCompleted, eventId
+  })).catch(error => {
+    if (scoreSaveTask === task) scoreSaveTask = null;
+    throw error;
+  });
+  scoreSaveTask = task;
+  scoreSaveQueue = task.catch(() => {});
+  return task;
 }
 
 function exitGame(finalScore) {
   if (gameExitTask) return gameExitTask;
   if (state === 'playing') togglePause();
   btnExitTop.disabled = true;
-  gameExitTask = saveScore(finalScore)
+  gameExitTask = saveScore(finalScore, { storyCompleted: state === 'victory' })
     .then(() => ArcadeGameShell.navigateToHub())
     .catch(error => {
       gameExitTask = null;
@@ -408,8 +425,17 @@ function sfxPlayerHit() {
 function advanceMenuState() {
   if (optionsOpen) return;
   if (state === 'COVER') {
-    if (endlessUnlocked) openModeMenu();
-    else selectMode('story');
+    if (endlessUnlocked || profileReady) {
+      if (endlessUnlocked) openModeMenu();
+      else selectMode('story');
+    } else if (!coverStarting) {
+      coverStarting = true;
+      const timeout = setTimeout(finishCoverStart, 2000);
+      profileCheck.then(() => {
+        clearTimeout(timeout);
+        finishCoverStart();
+      });
+    }
   } else if (state === 'CHAR_SELECT') {
     selectBoss(charList[charSelectIndex]);
   } else if (storyNextScreen[state]) {
@@ -418,7 +444,19 @@ function advanceMenuState() {
   }
 }
 
+function finishCoverStart() {
+  if (!coverStarting) return;
+  coverStarting = false;
+  if (state !== 'COVER' || optionsOpen || gameExitTask) return;
+  if (endlessUnlocked) openModeMenu();
+  else {
+    selectMode('story');
+    skippedModeMenu = !profileReady;
+  }
+}
+
 function openModeMenu() {
+  skippedModeMenu = false;
   state = 'MODE_SELECT';
   modeMenu.hidden = false;
   btnPlayStory.focus?.();
@@ -1221,7 +1259,7 @@ function finishStory() {
   endlessUnlocked = true;
   resetControls();
   state = 'victory';
-  void saveScore(score, { storyCompleted: true });
+  void saveScore(score, { storyCompleted: true }).catch(() => {});
   ArcadeGameShell.showEndActions({
     retryLabel: 'SCEGLI MODALITÀ',
     onRetry: openModeMenu,
@@ -1490,7 +1528,8 @@ function drawScreens() {
 
     if (state === 'COVER') {
       drawInterfacePanel(82, H - 113, W - 164, 83, invadersColors.amber);
-      drawContinuePrompt('PREMI SPARO PER COMINCIARE ►', 'OPPURE TOCCA O PREMI INVIO', H - 82, 22);
+      if (coverStarting) drawContinuePrompt('CARICO LE MODALITÀ…', '', H - 82, 22);
+      else drawContinuePrompt('PREMI SPARO PER COMINCIARE ►', 'OPPURE TOCCA O PREMI INVIO', H - 82, 22);
     }
     return;
   }
@@ -1725,6 +1764,8 @@ canvas.addEventListener('pointerdown', event => {
 
 function resetRun() {
   scoreSaveTask = null;
+  scoreEventId = null;
+  skippedModeMenu = false;
   score = 0; lives = 3; wave = 1; currentTier = 1;
   enemies = []; activeBoss = null; playerBullets = []; enemyBullets = []; drops = [];
   spawnQueue = []; particles = [];
@@ -1754,7 +1795,7 @@ function update() {
     deathTimer--; updateParticles();
     if (deathTimer <= 0) {
       state = 'gameover';
-      void saveScore(score);
+      void saveScore(score).catch(() => {});
       ArcadeGameShell.showEndActions({
         onRetry: () => {
           if (gameMode === 'endless') startGame();
@@ -1848,4 +1889,4 @@ function loop(timestamp) {
 
 requestAnimationFrame(loop);
 
-void refreshProfileStats();
+profileCheck = refreshProfileStats();

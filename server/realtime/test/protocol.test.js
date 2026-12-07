@@ -163,7 +163,7 @@ test('orders seeded rounds and relays game events using server identities and ho
   const url = await setup(context);
   const host = await client(url);
   const guest = await client(url);
-  host.send({ type: 'create', character: 'GUIDO' });
+  host.send({ type: 'create', character: 'GUIDO', hostCollisions: true });
   const created = await host.next('joined');
   guest.send({ type: 'join', code: created.code });
   const guestId = (await guest.next('joined')).id;
@@ -185,6 +185,7 @@ test('orders seeded rounds and relays game events using server identities and ho
   assert.ok(Number.isInteger(start.payload.seed) && start.payload.seed >= 0);
   assert.equal(start.payload.round, 1);
   assert.equal(start.payload.roundsIndex, 2);
+  assert.equal(start.payload.hostCollisions, false);
 
   const lateGuest = await client(url);
   lateGuest.send({ type: 'join', code: created.code });
@@ -211,4 +212,29 @@ test('orders seeded rounds and relays game events using server identities and ho
   guest.socket.close();
   assert.equal((await host.next('left')).playerId, guestId);
   host.event('winner', { winnerId: created.id, vsScores: { [created.id]: 1, [guestId]: 0 } }, 2);
+});
+
+test('relays both KOs before a host-resolved draw when all players support host collisions', options, async context => {
+  const url = await setup(context);
+  const host = await client(url);
+  const guest = await client(url);
+  host.send({ type: 'create', hostCollisions: true });
+  const { id: hostId, code } = await host.next('joined');
+  guest.send({ type: 'join', code, hostCollisions: true });
+  const guestId = (await guest.next('joined')).id;
+  host.event('player_ready', { character: 'GUIDO', ready: true });
+  guest.event('player_ready', { character: 'LAURA', ready: true });
+  await host.next('room', ({ room }) => room.players.length === 2 && room.players.every(player => player.ready));
+  host.event('game_start');
+  const start = await guest.next('event', message => message.event === 'game_start');
+  assert.equal(start.payload.hostCollisions, true);
+
+  host.event('player_hit', { playerId: hostId, attackerId: hostId });
+  host.event('player_hit', { playerId: guestId, attackerId: hostId });
+  host.event('round_over', { roundWinnerId: null, vsScores: { [hostId]: 0, [guestId]: 0 } });
+  const draw = await guest.next('event', message => message.event === 'round_over');
+  const hits = guest.messages.filter(message => message.event === 'player_hit');
+  assert.deepEqual(hits.map(hit => hit.payload.playerId), [hostId, guestId]);
+  assert.ok(hits.every(hit => hit.sequence < draw.sequence));
+  assert.equal(draw.payload.roundWinnerId, null);
 });

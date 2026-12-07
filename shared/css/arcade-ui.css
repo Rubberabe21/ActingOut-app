@@ -1,0 +1,33 @@
+/* Safari paints the status area from the color at the top edge of the page. */
+html {
+  background-color: var(--arcade-edge-color);
+  color-scheme: dark;
+}
+
+html::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 10000;
+  height: env(safe-area-inset-top, 0px);
+  background-color: var(--arcade-edge-color);
+  pointer-events: none;
+}
+
+#arcade-score-status {
+  position: fixed;
+  z-index: 9900;
+  inset-block-end: max(12px, env(safe-area-inset-bottom, 0px));
+  inset-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
+  width: fit-content;
+  max-width: min(390px, calc(100vw - 24px));
+  margin: 0 auto;
+  padding: 8px 12px;
+  border: 1px solid #76949d;
+  border-radius: 6px;
+  color: #f7f5ff;
+  background: #101927;
+  font: 700 14px/1.35 system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}

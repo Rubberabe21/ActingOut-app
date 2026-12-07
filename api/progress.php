@@ -140,8 +140,12 @@ function loadStory(PDO $db, ?array $session, array $body): array
 {
     $user = requireActor($session, $body);
     $game = storyGame($body);
-    $saved = query($db, 'SELECT save_data FROM arcade_story_saves WHERE user_id = ? AND game = ?', [$user['id'], $game])->fetchColumn();
-    return ['save' => $saved === false ? null : json_decode($saved, false, 32, JSON_THROW_ON_ERROR)];
+    $saved = query($db, 'SELECT save_data, updated_at FROM arcade_story_saves
+                        WHERE user_id = ? AND game = ?', [$user['id'], $game])->fetch();
+    return [
+        'save' => $saved ? json_decode($saved['save_data'], false, 32, JSON_THROW_ON_ERROR) : null,
+        'version' => $saved ? $saved['updated_at'] : null,
+    ];
 }
 
 function isGameNumber(mixed $value): bool
@@ -196,23 +200,42 @@ function saveStory(PDO $db, ?array $session, array $body): array
     $game = storyGame($body);
     $save = validatedStory($body['save'] ?? null);
     $encoded = json_encode($save, JSON_THROW_ON_ERROR);
-    transaction($db, static function () use ($db, $session, $body, $game, $encoded): void {
+    $version = transaction($db, static function () use ($db, $session, $body, $game, $encoded): string {
         $user = lockSessionUser($db, $session, $body);
         query($db, 'INSERT INTO arcade_story_saves (user_id, game, save_data) VALUES (?, ?, ?)
                     ON DUPLICATE KEY UPDATE save_data = VALUES(save_data), updated_at = CURRENT_TIMESTAMP(6)',
             [$user['id'], $game, $encoded]);
+        return query($db, 'SELECT updated_at FROM arcade_story_saves WHERE user_id = ? AND game = ?',
+            [$user['id'], $game])->fetchColumn();
     });
-    return ['save' => $save];
+    return ['save' => $save, 'version' => $version];
 }
 
 function clearStory(PDO $db, ?array $session, array $body): array
 {
     $game = storyGame($body);
-    transaction($db, static function () use ($db, $session, $body, $game): void {
+    $expectedVersion = $body['expectedVersion'] ?? null;
+    if ($expectedVersion !== null && (!is_string($expectedVersion)
+        || !preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?\z/', $expectedVersion))) {
+        invalidInput('Versione del salvataggio non valida.');
+    }
+    $cleared = transaction($db, static function () use ($db, $session, $body, $game, $expectedVersion): bool {
         $user = lockSessionUser($db, $session, $body);
-        query($db, 'DELETE FROM arcade_story_saves WHERE user_id = ? AND game = ?', [$user['id'], $game]);
+        $key = [$user['id'], $game];
+        if (array_key_exists('expectedVersion', $body)) {
+            $version = query($db, 'SELECT updated_at FROM arcade_story_saves
+                                  WHERE user_id = ? AND game = ?', $key)->fetchColumn();
+            if ($version === false) {
+                return true;
+            }
+            if ($version !== $expectedVersion) {
+                return false;
+            }
+        }
+        query($db, 'DELETE FROM arcade_story_saves WHERE user_id = ? AND game = ?', $key);
+        return true;
     });
-    return ['save' => null];
+    return ['save' => null, 'cleared' => $cleared];
 }
 
 function listAdvice(PDO $db, ?array $session, array $body): array

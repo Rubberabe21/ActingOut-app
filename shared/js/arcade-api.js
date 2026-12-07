@@ -1,16 +1,42 @@
 const ArcadeApi = (() => {
   const endpoint = new URL('../../api/index.php', document.currentScript.src);
+  const identityKey = 'arcade-session-identity';
   let user = null;
   let sessionRequest = null;
+  let authRequest = null;
+  let sessionVersion = 0;
+  let refreshRequired = false;
 
-  async function request(action, payload = {}, { signal } = {}) {
+  function request(action, payload = {}, options) {
+    if (action !== 'login' && action !== 'register' && action !== 'logout') {
+      return sendRequest(action, payload, options);
+    }
+
+    // Wait for a pending guest cookie before issuing an authenticated session cookie.
+    const task = Promise.resolve(authRequest || sessionRequest).catch(() => {})
+      .then(() => sendRequest(action, payload, options))
+      .then(data => {
+        if (data.mergedGuestId && data.user) {
+          window.dispatchEvent(new CustomEvent('arcade:guestmerged', {
+            detail: { guestId: data.mergedGuestId, userId: data.user.id }
+          }));
+        }
+        setUser(data.user);
+        return data;
+      })
+      .finally(() => { if (authRequest === task) authRequest = null; });
+    authRequest = task;
+    return task;
+  }
+
+  async function sendRequest(action, payload, { signal, timeoutMs = 8000 } = {}) {
     const url = new URL(endpoint);
     url.searchParams.set('action', action);
     const controller = new AbortController();
     const abort = () => controller.abort();
     if (signal?.aborted) abort();
     else signal?.addEventListener('abort', abort, { once: true });
-    const timeout = setTimeout(abort, 8000);
+    const timeout = setTimeout(abort, timeoutMs);
 
     try {
       const response = await fetch(url, {
@@ -26,8 +52,9 @@ const ArcadeApi = (() => {
         const detail = data?.error;
         const message = (typeof detail === 'string' ? detail : detail?.message) || data?.message;
         const error = new Error(message || 'Arcade non disponibile. Riprova tra poco.');
-        error.status = response.status;
+        if (!response.ok) error.status = response.status;
         error.code = detail?.code || data?.code;
+        if (error.code === 'SESSION_REQUIRED' || error.code === 'IDENTITY_CHANGED') invalidateSession();
         throw error;
       }
       return data;
@@ -37,20 +64,61 @@ const ArcadeApi = (() => {
     }
   }
 
-  function setUser(nextUser) {
+  function getLastKnownUserId() {
+    try { return JSON.parse(localStorage.getItem(identityKey))?.id || null; }
+    catch { return null; }
+  }
+
+  function setUser(nextUser, { fromSession = false } = {}) {
+    const previous = user;
     user = nextUser;
+    if (!fromSession && (previous?.id !== user?.id || previous?.account !== user?.account)) {
+      sessionVersion++;
+      refreshRequired = false;
+    }
+    try {
+      if (user) localStorage.setItem(identityKey, JSON.stringify({ id: user.id, account: user.account }));
+      else localStorage.removeItem(identityKey);
+    } catch { /* Session cookies still work when local storage is unavailable. */ }
+    if (previous?.id !== user?.id || previous?.account !== user?.account || previous?.character !== user?.character) {
+      window.dispatchEvent(new CustomEvent('arcade:sessionchange', { detail: { user } }));
+    } else if (previous?.stats !== user?.stats) {
+      window.dispatchEvent(new Event('arcade:statschange'));
+    }
     return user;
   }
 
-  function getSession() {
-    if (user) return Promise.resolve(user);
-    sessionRequest ??= request('session')
-      .then(result => user ?? setUser(result.user))
-      .finally(() => { sessionRequest = null; });
+  function getSession({ refresh = false } = {}) {
+    if (authRequest) return authRequest.then(() => user, () => getSession({ refresh }));
+    if (user && !refresh && !refreshRequired) return Promise.resolve(user);
+    if (!sessionRequest) {
+      const version = sessionVersion;
+      sessionRequest = request('session')
+        .then(result => {
+          if (version !== sessionVersion) return user;
+          refreshRequired = false;
+          return setUser(result.user, { fromSession: true });
+        })
+        .finally(() => { sessionRequest = null; });
+    }
     return sessionRequest;
   }
 
-  return { request, getSession, getUser: () => user, setUser };
+  function invalidateSession() {
+    refreshRequired = true;
+    queueMicrotask(() => getSession({ refresh: true }).catch(() => {}));
+  }
+
+  window.addEventListener('storage', event => {
+    if (event.key === identityKey) invalidateSession();
+  });
+
+  function createEventId() {
+    return crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  return { request, getSession, getUser: () => user, setUser, getLastKnownUserId, createEventId };
 })();
 
 window.ArcadeApi = ArcadeApi;

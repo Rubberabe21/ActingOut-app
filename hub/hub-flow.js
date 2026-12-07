@@ -1,7 +1,7 @@
 (()=>{
 const $=id=>document.getElementById(id),chars=[['Tommaso','tommi.png','Founder'],['Giampaolo','giampa.png','Founder'],['Paolo','bretto.png','Founder'],['Davide','dave.png','Videomaker Senior'],['Tobias','tobi.png','Editor Junior'],['Luca','rabe.png','Videomaker Senior'],['Giulia','giulia.png','Editor Senior'],['Laura','laura.png','Grafica Senior'],['Guido','guido.png','Grafico Junior'],['Iris','iris.png','Producer Junior'],['Cristina','tosatto.png','Producer Senior'],['Rachele','rache.png','Producer Senior']];
 const norm=v=>String(v||'').trim().toLocaleLowerCase('it');let charPos=0;
-const isGuest = () => !ArcadeApi.getUser()?.account;
+const isGuest = () => !window.ArcadeApi?.getUser()?.account;
 
 function overlay(id, html) {
   let node = $(id);
@@ -76,7 +76,7 @@ async function register(event) {
   event.preventDefault();
   const username = $('new-name').value.trim();
   const email = norm($('new-email').value);
-  const character = localStorage.getItem('arcade_hub_character') || undefined;
+  const character = preferredStudioCharacter();
   const user = await authenticate(event.currentTarget, $('account-error'), 'register', {
     username, email, character, isAnonymous: true
   });
@@ -88,10 +88,7 @@ async function login(event) {
   const email = norm($('hub-login-email').value);
   const user = await authenticate(event.currentTarget, $('hub-login-error'), 'login', { email });
   if (!user) return;
-  const scene = game?.scene.getScene('MainHub');
-  const preferredSkin = localStorage.getItem('arcade_hub_character');
-  if (scene?.selectedSkin && preferredSkin && scene.selectedSkin !== preferredSkin) location.reload();
-  else $('header-user-btn').focus();
+  if (studioState === 'ready') $('header-user-btn').focus();
 }
 
 async function authenticate(form, errorMessage, action, payload) {
@@ -99,13 +96,10 @@ async function authenticate(form, errorMessage, action, payload) {
   buttons.forEach(button => { button.disabled = true; });
   errorMessage.textContent = '';
   try {
-    await ArcadeApi.getSession();
+    if (!window.ArcadeApi) throw new Error('Accesso non disponibile. Riprova tra poco.');
     const { user } = await ArcadeApi.request(action, payload);
-    ArcadeApi.setUser(user);
-    if (!localStorage.getItem('arcade_hub_character')) {
-      const character = chars.find(item => item[1] === user.character);
-      if (character) rememberCharacter(character);
-    }
+    const character = chars.find(item => item[1] === user.character);
+    if (character) rememberCharacter(character);
     form.reset();
     close('account-choice');
     updateHeaderDOM();
@@ -119,11 +113,15 @@ async function authenticate(form, errorMessage, action, payload) {
 }
 
 function rememberCharacter(character) {
-  localStorage.setItem('arcade_hub_character', character[1]);
-  localStorage.setItem('arcade_hub_character_name', character[0]);
+  studioPrefs.set('arcade_hub_character', character[1]);
+  studioPrefs.set('arcade_hub_character_name', character[0]);
 }
 
-function characterPicker(){const saved=localStorage.getItem('arcade_hub_character') || ArcadeApi.getUser()?.character,at=chars.findIndex(c=>c[1]===saved);charPos=at<0?0:at;drawCharacter()}
+function characterPicker() {
+  const saved = preferredStudioCharacter();
+  charPos = Math.max(0, chars.findIndex(character => character[1] === saved));
+  drawCharacter();
+}
 const poseFiles = {
   'iris.png': 'iris_frontale.png',
   'rabe.png': 'rabe_frontale.png',
@@ -161,9 +159,9 @@ function drawCharacter() {
     errorMessage.hidden = true;
     try {
       const { user } = await ArcadeApi.request('update-account', { character: file, expectedUserId: ArcadeApi.getUser()?.id });
-      ArcadeApi.setUser(user);
       rememberCharacter(character);
-      location.reload();
+      close('character-picker');
+      ArcadeApi.setUser(user);
     } catch (error) {
       errorMessage.textContent = error.message;
       errorMessage.hidden = false;
@@ -175,15 +173,15 @@ function addProfileActions(){const tabs=document.querySelector('.profile-tabs');
 $('header-user-btn').addEventListener('click', () => isGuest() ? loginForm() : openProfileModal());
 $('header-score-btn').addEventListener('click', () => isGuest() ? accountForm() : openProfileModal());
 function showGamePointer(){if(document.querySelector('.game-pointer'))return;const tip=document.createElement('div');tip.className='game-pointer';tip.innerHTML='<img src="../assets/hub/freccia_giocare.png" alt="Per giocare, vai a destra">';($('game-wrapper')||document.body).append(tip)}
-const storyModal=$('intro-story-modal'),storyObserver=new MutationObserver(()=>{if(storyModal.style.display==='none'&&localStorage.getItem('arcade_hub_intro_seen')==='true')showGamePointer()});storyObserver.observe(storyModal,{attributes:true,attributeFilter:['style']});
+const storyModal=$('intro-story-modal'),storyObserver=new MutationObserver(()=>{if(storyModal.style.display==='none'&&studioPrefs.get('arcade_hub_intro_seen')==='true')showGamePointer()});storyObserver.observe(storyModal,{attributes:true,attributeFilter:['style']});
 function offerGameSignup(user) {
   if (!user) return;
-  const signupAfterGame = sessionStorage.getItem('arcade_signup_after_game');
-  const gamePending = sessionStorage.getItem('arcade_game_pending') === 'true'
-    || localStorage.getItem('arcade_game_pending') === 'true';
-  sessionStorage.removeItem('arcade_signup_after_game');
-  sessionStorage.removeItem('arcade_game_pending');
-  localStorage.removeItem('arcade_game_pending');
+  const signupAfterGame = studioSessionPrefs.get('arcade_signup_after_game');
+  const gamePending = studioSessionPrefs.get('arcade_game_pending') === 'true'
+    || studioPrefs.get('arcade_game_pending') === 'true';
+  studioSessionPrefs.remove('arcade_signup_after_game');
+  studioSessionPrefs.remove('arcade_game_pending');
+  studioPrefs.remove('arcade_game_pending');
   if (user.account || signupAfterGame === 'shown' || (!gamePending && signupAfterGame !== 'requested')) return;
   setTimeout(() => {
     if (!isGuest() || $('account-choice')?.hidden === false) return;
@@ -192,11 +190,11 @@ function offerGameSignup(user) {
   }, 700);
 }
 hubSession.then(offerGameSignup);
-window.addEventListener('online', () => ArcadeApi.getSession().then(offerGameSignup).catch(() => {}));
+window.addEventListener('arcade:sessionchange', () => offerGameSignup(window.ArcadeApi?.getUser()));
 addProfileActions();
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden || !window.Phaser || typeof game === 'undefined') return;
-  const scene = game.scene.getScene('MainHub');
+  if (!document.hidden) return;
+  const scene = game?.scene.getScene('MainHub');
   if (scene) {
     scene.isMovingLeft = false;
     scene.isMovingRight = false;
