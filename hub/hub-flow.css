@@ -80,7 +80,7 @@
 }
 
 :is(.flow-overlay, .auth-overlay) :is(button, input, select):focus-visible,
-.hub-loader-back:focus-visible {
+.studio-recovery button:focus-visible {
   outline: 2px solid var(--studio-cyan) !important;
   outline-offset: 3px;
 }
@@ -828,13 +828,6 @@
 
 @keyframes pointerPulse {
   to { transform: translateX(7px); }
-}
-
-.hub-loader-back {
-  padding: 12px;
-  color: var(--studio-cyan);
-  font: 700 14px/1.3 var(--studio-copy);
-  text-decoration: underline;
 }
 
 @media (orientation: landscape) and (max-height: 460px) {
