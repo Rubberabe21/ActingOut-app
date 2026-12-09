@@ -1117,7 +1117,16 @@ setupTouchControls(width, height) {
   this.isMovingLeft = false;
   this.isMovingRight = false;
 
-  const buttonY = height - 50;
+  const deckTop = height - 125;
+  const deckHeight = 88;
+  const buttonY = deckTop + deckHeight / 2;
+  const deck = this.add.graphics().setScrollFactor(0).setDepth(100);
+  deck.fillStyle(0x000e19, 0.55);
+  deck.fillRoundedRect(12, deckTop + 4, width - 24, deckHeight, 16);
+  deck.fillStyle(0x081c2c, 0.94);
+  deck.fillRoundedRect(12, deckTop, width - 24, deckHeight, 16);
+  deck.lineStyle(1, 0x496475, 1);
+  deck.strokeRoundedRect(12, deckTop, width - 24, deckHeight, 16);
 
   const createDirectionButton = (x, direction, onPress) => {
     const key = this.add.container(x, buttonY).setScrollFactor(0).setDepth(102);
@@ -1196,7 +1205,8 @@ setupTouchControls(width, height) {
     const safeBottom = parseFloat(getComputedStyle(wrapper).getPropertyValue('--studio-safe-bottom')) || 0;
     const canvasHeight = canvas.getBoundingClientRect().height || height;
     const safeCenter = height - 35 - (safeBottom + 6) * height / canvasHeight;
-    const y = Math.floor(Math.min(buttonY, safeCenter));
+    const y = Math.floor(Math.min(height - 54, safeCenter));
+    deck.setY(y - buttonY);
     for (const control of [left, right, action]) control.setY(y);
   };
   layoutControls();
