@@ -1,6 +1,7 @@
 const chars=[['Tommaso','tommi.png','Founder'],['Giampaolo','giampa.png','Founder'],['Paolo','bretto.png','Founder'],['Davide','dave.png','Videomaker Senior'],['Tobias','tobi.png','Editor Junior'],['Luca','rabe.png','Videomaker Senior'],['Giulia','giulia.png','Editor Senior'],['Laura','laura.png','Grafica Senior'],['Guido','guido.png','Grafico Junior'],['Iris','iris.png','Producer Junior'],['Cristina','tosatto.png','Producer Senior'],['Rachele','rache.png','Producer Senior']].map(([name,file,role])=>({name,file,role}));
 const $ = id => document.getElementById(id);
 const norm = value => String(value || '').trim().toLocaleLowerCase('it');
+const landingRelease = new URL(document.currentScript.src).searchParams.get('v');
 const poseFiles = {
   'iris.png': 'iris_frontale.png',
   'rabe.png': 'rabe_frontale.png',
@@ -34,6 +35,7 @@ function scene(id, focusId) {
 
 function enterHub(character) {
   const target = new URL('hub/index.html', location.href);
+  if (landingRelease) target.searchParams.set('v', landingRelease);
   if (character) target.hash = new URLSearchParams({ personaggio: character });
   location.replace(target.href);
 }
@@ -194,7 +196,7 @@ addEventListener('appinstalled', () => {
   $('install-open').hidden = true;
 });
 if ('serviceWorker' in navigator) {
-  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {}));
 }
 renderLanding();
 let landingSession = checkLandingSession();

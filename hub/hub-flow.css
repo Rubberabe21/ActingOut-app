@@ -876,7 +876,7 @@
   }
 }
 
-@media (hover: none) and (pointer: coarse) {
+@media (pointer: coarse), (max-width: 699px), (display-mode: standalone) {
   #intro-story-modal {
     background: linear-gradient(transparent, rgb(4 14 23 / 84%) 36px) !important;
   }

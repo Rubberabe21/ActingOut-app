@@ -1,8 +1,8 @@
-const CACHE = 'acting-arcade-shell-v7';
+const CACHE = 'acting-arcade-shell-v8';
 const SHELL = [
-  './index.html', './landing/start.css?v=20261209a', './landing/start.js?v=20261207',
+  './index.html', './landing/start.css?v=20261209a', './landing/start.js?v=20261209c',
   './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261207',
-  './shared/js/score-manager.js?v=20261207', './manifest.json',
+  './shared/js/score-manager.js?v=20261207', './manifest.json?v=20261209c',
   './assets/icon.png', './assets/hub/logo.png', './assets/hub/sfondostart.png', './assets/hub/player/tommi.png'
 ];
 const PAGE_PATH = /^(?:(?:hub|games\/(?:deadline-drive|feedback-invaders|file-bomber|pixel-punch))\/)?(?:index\.html)?$/;
@@ -10,7 +10,8 @@ const CODE_PATH = /^(?:landing|shared|hub|games)\/.*\.(?:css|js)$/i;
 const MEDIA_PATH = /^(?:assets\/|games\/[^/]+\/assets\/).*\.(?:aac|gif|ico|jpe?g|m4a|mp3|mp4|ogg|png|svg|wav|webm|webp|woff2?)$/i;
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  const freshShell = SHELL.map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(freshShell)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -43,7 +44,7 @@ self.addEventListener('fetch', event => {
     const cache = await caches.open(CACHE).catch(() => null);
     let response;
     try {
-      response = await fetch(request);
+      response = navigation ? await fetch(request, { cache: 'no-cache' }) : await fetch(request);
       if (response.status < 500) {
         if (cache && response.status === 200 && response.type === 'basic') {
           event.waitUntil(cache.put(cacheKey, response.clone()).catch(() => {}));
