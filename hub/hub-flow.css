@@ -373,13 +373,6 @@
   object-position: left top;
 }
 
-.flow-char-preview canvas {
-  height: 100%;
-  max-width: 100%;
-  object-fit: contain;
-  image-rendering: pixelated;
-}
-
 .flow-char-preview.square-frame {
   position: relative;
   aspect-ratio: 1 / 1.17;

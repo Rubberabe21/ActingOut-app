@@ -2,7 +2,6 @@
 const $=id=>document.getElementById(id),chars=[['Tommaso','tommi.png','Founder'],['Giampaolo','giampa.png','Founder'],['Paolo','bretto.png','Founder'],['Davide','dave.png','Videomaker Senior'],['Tobias','tobi.png','Editor Junior'],['Luca','rabe.png','Videomaker Senior'],['Giulia','giulia.png','Editor Senior'],['Laura','laura.png','Grafica Senior'],['Guido','guido.png','Grafico Junior'],['Iris','iris.png','Producer Junior'],['Cristina','tosatto.png','Producer Senior'],['Rachele','rache.png','Producer Senior']];
 const norm=v=>String(v||'').trim().toLocaleLowerCase('it');
 let charPos = 0;
-let pickerChoices = chars;
 let pickerTrigger;
 let pickerUserId;
 const isGuest = () => !window.ArcadeApi?.getUser()?.account;
@@ -107,7 +106,7 @@ async function authenticate(form, errorMessage, action, payload) {
   try {
     if (!window.ArcadeApi) throw new Error('Accesso non disponibile. Riprova tra poco.');
     const { user } = await ArcadeApi.request(action, payload);
-    if (user.character) {
+    if (isStudioCharacter(user.character)) {
       clearRequestedCharacter();
       rememberCharacter(user.character);
     }
@@ -125,7 +124,7 @@ async function authenticate(form, errorMessage, action, payload) {
 
 function rememberCharacter(file) {
   studioPrefs.set('arcade_hub_character', file);
-  studioPrefs.set('arcade_hub_character_name', STUDIO_NAMES[file] || 'Il tuo personaggio');
+  studioPrefs.set('arcade_hub_character_name', STUDIO_NAMES[file]);
 }
 
 function characterPicker(trigger) {
@@ -133,11 +132,7 @@ function characterPicker(trigger) {
   const user = window.ArcadeApi?.getUser();
   pickerUserId = user?.id;
   const saved = preferredStudioCharacter();
-  const custom = user?.customCharacter || saved;
-  pickerChoices = window.StudioAvatarArt?.decode(custom)
-    ? [...chars, ['Il tuo personaggio', custom, 'Creato da te']]
-    : chars;
-  charPos = Math.max(0, pickerChoices.findIndex(character => character[1] === saved));
+  charPos = Math.max(0, chars.findIndex(character => character[1] === saved));
   drawCharacter();
   $('flow-save-char').focus();
 }
@@ -165,9 +160,7 @@ const poseFiles = {
   'tobi.png': 'tobi_frontale.png'
 };
 function drawCharacter() {
-  const [name, file, role] = pickerChoices[charPos];
-  const appearance = window.StudioAvatarArt?.decode(file);
-  const savedAppearance = window.StudioAvatarArt?.decode(window.ArcadeApi?.getUser()?.customCharacter) || appearance;
+  const [name, file, role] = chars[charPos];
   const pose = poseFiles[file];
   const src = pose ? `../assets/hub/pose/${pose}` : `../assets/hub/player/${file}`;
   overlay('character-picker', `
@@ -175,19 +168,17 @@ function drawCharacter() {
     <div class="flow-char-row">
       <button id="flow-prev" aria-label="Precedente">‹</button>
       <article>
-        <div class="flow-char-preview ${pose ? 'square-frame' : ''}">${appearance ? '<canvas aria-label="Il tuo personaggio" role="img"></canvas>' : `<img class="${pose ? 'pose-animated' : ''}" src="${src}" alt="${name}">`}</div>
+        <div class="flow-char-preview ${pose ? 'square-frame' : ''}"><img class="${pose ? 'pose-animated' : ''}" src="${src}" alt="${name}"></div>
         <h2>${name}</h2><p>${role}</p>
-        <div class="flow-char-dots">${pickerChoices.map((_,i) => `<i class="${i === charPos ? 'active' : ''}"></i>`).join('')}</div>
+        <div class="flow-char-dots">${chars.map((_,i) => `<i class="${i === charPos ? 'active' : ''}"></i>`).join('')}</div>
       </article>
       <button id="flow-next" aria-label="Successivo">›</button>
     </div>
     <p id="flow-character-error" class="flow-error" role="status" hidden></p>
     <button id="flow-save-char" class="flow-primary">SCEGLI</button>
-    <button id="flow-edit-char" class="flow-secondary">${savedAppearance ? 'MODIFICA IL TUO PERSONAGGIO' : 'CREA IL TUO PERSONAGGIO'}</button>
     <button id="flow-cancel-char" class="flow-secondary">ANNULLA</button>`);
-  if (appearance) StudioAvatarArt.drawFrame($('character-picker').querySelector('canvas'), appearance);
   const step = (direction, id) => {
-    charPos = (charPos + direction + pickerChoices.length) % pickerChoices.length;
+    charPos = (charPos + direction + chars.length) % chars.length;
     drawCharacter();
     $(id).focus();
   };
@@ -206,12 +197,6 @@ function drawCharacter() {
       event.preventDefault(); buttons[0].focus();
     }
   };
-  const edit = $('flow-edit-char');
-  edit.hidden = !(window.StudioAvatarEditor && window.StudioAvatarArt);
-  edit.onclick = () => StudioAvatarEditor.open({
-    appearance: savedAppearance,
-    onSave: config => saveCharacter(StudioAvatarArt.encode(config))
-  });
   $('flow-save-char').onclick = async () => {
     const buttons = $('character-picker').querySelectorAll('button');
     buttons.forEach(button => { button.disabled = true; });

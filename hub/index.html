@@ -22,13 +22,10 @@
 <!-- Gestione Audio Centralizzata (Web Audio API) -->
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
-<script src="avatar-art.js?v=20261209n"></script>
-<script src="avatar-editor.js?v=20261209n" defer></script>
 
 <link rel="stylesheet" href="hub.css?v=20261209m">
-<link rel="stylesheet" href="hub-flow.css?v=20261209n">
+<link rel="stylesheet" href="hub-flow.css?v=20261209p">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
-<link rel="stylesheet" href="avatar-editor.css?v=20261209n">
 </head>
 
 <body>
@@ -299,12 +296,12 @@ let studioIdentity;
 
 function preferredStudioCharacter(user = window.ArcadeApi?.getUser()) {
   const preference = user?.account ? user.character :
-    requestedCharacter || user?.character || studioPrefs.get('arcade_hub_character');
+    (isStudioCharacter(requestedCharacter) ? requestedCharacter : user?.character || studioPrefs.get('arcade_hub_character'));
   return isStudioCharacter(preference) ? preference : 'tommi.png';
 }
 
 function isStudioCharacter(value) {
-  return Object.hasOwn(STUDIO_NAMES, value) || Boolean(window.StudioAvatarArt?.decode(value));
+  return Object.hasOwn(STUDIO_NAMES, value);
 }
 
 function clearRequestedCharacter() {
@@ -615,23 +612,13 @@ const squarePlayerScales = {
   'tobi.png': 0.325
 };
 const squarePlayerScale = squarePlayerScales[selectedSkin];
-const appearance = window.StudioAvatarArt?.decode(selectedSkin);
-const playerUser = window.ArcadeApi?.getUser();
-this.playerName = STUDIO_NAMES[selectedSkin] || (playerUser?.account ? playerUser.username : 'Pixel');
+this.playerName = STUDIO_NAMES[selectedSkin];
 studioPrefs.set('arcade_hub_character_name', this.playerName);
 
-if (appearance) {
-  const art = window.StudioAvatarArt;
-  this.playerSpriteScale = 1.8;
-  this.textures.addSpriteSheet('player', art.createSheet(appearance), {
-    frameWidth: art.width, frameHeight: art.height
-  }).setFilter(Phaser.Textures.FilterMode.NEAREST);
-} else {
-  this.playerSpriteScale = squarePlayerScale ?? 0.18;
-  this.load.spritesheet('player', '../assets/hub/player/' + selectedSkin, squarePlayerScale !== undefined
-    ? { frameWidth: 512, frameHeight: 512 }
-    : { frameWidth: 755, frameHeight: 1120 });
-}
+this.playerSpriteScale = squarePlayerScale ?? 0.18;
+this.load.spritesheet('player', '../assets/hub/player/' + selectedSkin, squarePlayerScale !== undefined
+  ? { frameWidth: 512, frameHeight: 512 }
+  : { frameWidth: 755, frameHeight: 1120 });
 
 let g = this.make.graphics({ x: 0, y: 0, add: false });
 g.fillStyle(0xffffff, 0);
@@ -1831,6 +1818,6 @@ try {
 void startStudio();
 </script>
 
-<script src="hub-flow.js?v=20261209n"></script>
+<script src="hub-flow.js?v=20261209p"></script>
 </body>
 </html>
