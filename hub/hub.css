@@ -48,26 +48,6 @@ overflow: hidden;
 overscroll-behavior: none;
 }
 
-.studio-status-color { display: none; }
-
-@supports (background-clip: text) or (-webkit-background-clip: text) {
-  @media (orientation: portrait) {
-    /* WebKit can sample the fixed top edge for the iOS status area.
-       Clipping to empty text keeps the wall visible in the page. */
-    :root[data-ios-web-app] .studio-status-color {
-      display: block;
-      position: fixed;
-      inset: 0 0 auto;
-      z-index: 10001;
-      height: 12px;
-      background-color: var(--arcade-edge-color);
-      -webkit-background-clip: text;
-      background-clip: text;
-      pointer-events: none;
-    }
-  }
-}
-
 #game-wrapper {
 --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
 position: fixed;
@@ -131,20 +111,12 @@ object-fit: fill !important;
   position: absolute;
   z-index: 150;
   --studio-safe-top: env(safe-area-inset-top, 0px);
-  --studio-masthead-top: calc(var(--studio-safe-top) + clamp(10px, var(--studio-safe-top), 34px));
-  inset: var(--studio-masthead-top)
+  inset: calc(var(--studio-safe-top) + clamp(10px, var(--studio-safe-top), 34px))
     max(8px, env(safe-area-inset-right, 0px)) auto max(8px, env(safe-area-inset-left, 0px));
   display: grid;
   justify-items: center;
   gap: clamp(5px, 1.2vh, 10px);
   pointer-events: none;
-}
-
-@media (orientation: portrait) and (min-height: 720px) {
-  :root[data-ios-web-app] #studio-masthead {
-    /* Leave room for the iOS fade, which can extend below the safe area. */
-    inset-block-start: max(94px, var(--studio-masthead-top));
-  }
 }
 
 #top-header-bar {
@@ -1003,6 +975,7 @@ opacity: 0.5;
 
 @media (display-mode: standalone) and (orientation: portrait) {
   html.arcade-artwork {
+    /* Continue the original wall and scanlines to the edge of the web view. */
     background-image: linear-gradient(transparent 50%, rgb(0 0 0 / 6%) 50%), url("../assets/hub/background.png");
     background-position: center top;
     background-repeat: repeat, repeat-x;
