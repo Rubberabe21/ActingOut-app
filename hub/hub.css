@@ -1,5 +1,5 @@
 :root {
-  --arcade-edge-color: #d1a598;
+  --arcade-edge-color: #ddb0a3;
   --studio-floor: #ce9573;
   --studio-height: 100vh;
 }
@@ -110,8 +110,9 @@ object-fit: fill !important;
 #studio-masthead {
   position: absolute;
   z-index: 150;
-  inset: calc(env(safe-area-inset-top, 0px) + 10px) max(8px, env(safe-area-inset-right, 0px))
-    auto max(8px, env(safe-area-inset-left, 0px));
+  --studio-safe-top: env(safe-area-inset-top, 0px);
+  inset: calc(var(--studio-safe-top) + clamp(10px, var(--studio-safe-top), 34px))
+    max(8px, env(safe-area-inset-right, 0px)) auto max(8px, env(safe-area-inset-left, 0px));
   display: grid;
   justify-items: center;
   gap: clamp(5px, 1.2vh, 10px);
@@ -961,8 +962,6 @@ opacity: 0.5;
 }
 
 @media (display-mode: standalone) {
-  html.arcade-artwork { background-color: var(--studio-floor); }
-
   body {
     min-height: max(100%, var(--studio-visual-height, 0px));
     background-color: transparent;
@@ -972,14 +971,17 @@ opacity: 0.5;
     -webkit-mask-image: linear-gradient(black calc(100% - 14px), transparent);
     mask-image: linear-gradient(black calc(100% - 14px), transparent);
   }
-  #studio-masthead { inset-block-start: calc(env(safe-area-inset-top, 0px) + 16px); }
 }
 
 @media (display-mode: standalone) and (orientation: portrait) {
   html.arcade-artwork {
-    background-image: url("../assets/hub/background.png");
-    background-position: center bottom;
-    background-repeat: repeat-x;
-    background-size: auto var(--studio-height);
+    background-image: linear-gradient(transparent 50%, rgb(0 0 0 / 6%) 50%), url("../assets/hub/background.png");
+    background-position: center top;
+    background-repeat: repeat, repeat-x;
+    background-size: 100% 4px, auto var(--studio-height);
+  }
+
+  #game-wrapper {
+    background: var(--studio-floor) url("../assets/hub/background.png") center bottom / auto 100% repeat-x;
   }
 }

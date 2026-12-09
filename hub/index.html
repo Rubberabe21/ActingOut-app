@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="../assets/icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#d1a598" media="(display-mode: browser) and (pointer: coarse), (display-mode: browser) and (max-width: 699px)">
+<meta name="theme-color" content="#ddb0a3" media="(display-mode: browser) and (pointer: coarse), (display-mode: browser) and (max-width: 699px)">
 <link rel="manifest" href="../manifest.json?v=20261209c">
 
 <script src="../shared/js/arcade-api.js?v=20261207"></script>
@@ -23,7 +23,7 @@
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
 
-<link rel="stylesheet" href="hub.css?v=20261209g">
+<link rel="stylesheet" href="hub.css?v=20261209h">
 <link rel="stylesheet" href="hub-flow.css?v=20261209c">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 </head>
@@ -1202,28 +1202,50 @@ setupTouchControls(width, height) {
   action.on('pointerup', () => drawAction(false));
   action.on('pointerout', () => drawAction(false));
 
-  const canvas = this.game.canvas;
   const wrapper = document.getElementById('game-wrapper');
+  const surface = document.getElementById('game-container');
+  const controls = [left, right, action];
   const layoutControls = () => {
+    const frame = wrapper.getBoundingClientRect();
+    if (!frame.height) return;
+
     const safeBottom = parseFloat(getComputedStyle(wrapper).getPropertyValue('--studio-safe-bottom')) || 0;
-    const bounds = canvas.getBoundingClientRect();
-    if (!bounds.height) return;
+    const centerAtHeight = pixels => Math.floor(Math.min(
+      height - 54,
+      height - (safeBottom + 6) * height / pixels - 35
+    ));
     const viewport = window.visualViewport;
-    const visibleBottom = viewport?.scale === 1
-      ? Math.min(bounds.bottom, viewport.offsetTop + viewport.height)
-      : bounds.bottom;
-    const safeCenter = (visibleBottom - bounds.top - safeBottom - 6) * height / bounds.height - 35;
-    const y = Math.floor(Math.min(height - 54, safeCenter));
+    const viewportBottom = viewport?.scale === 1 ? viewport.offsetTop + viewport.height : frame.bottom;
+    const visibleHeight = Math.max(1, Math.min(frame.height, viewportBottom - frame.top));
+    const offsetHeight = frame.height - visibleHeight;
+    let sceneHeight = frame.height;
+
+    if (offsetHeight > 1 && !document.activeElement?.matches('input, textarea, [contenteditable]')) {
+      // A Home Screen web app may report a shorter visual viewport while still laying out the lower edge.
+      const probeY = frame.top + (centerAtHeight(frame.height) + 34) * frame.height / height;
+      const reachesControls = navigator.standalone === true && viewport?.offsetTop === 0 && document.elementsFromPoint
+        && controls.every(({ x }) => document.elementsFromPoint(frame.left + x * frame.width / width, probeY)
+          .some(element => wrapper.contains(element)));
+      if (!reachesControls) sceneHeight = visibleHeight;
+    }
+
+    const surfaceHeight = sceneHeight < frame.height ? `${sceneHeight}px` : '';
+    if (surface.style.height !== surfaceHeight) {
+      surface.style.height = surfaceHeight;
+      this.scale.updateBounds();
+    }
+    const y = centerAtHeight(sceneHeight);
     deck.setY(y - buttonY);
-    for (const control of [left, right, action]) control.setY(y);
+    controls.forEach(control => control.setY(y));
   };
   layoutControls();
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(layoutControls) : null;
-  observer?.observe(canvas);
+  observer?.observe(wrapper);
   window.addEventListener('resize', layoutControls);
   window.visualViewport?.addEventListener('resize', layoutControls);
   const releaseControls = () => {
     observer?.disconnect();
+    surface.style.removeProperty('height');
     window.removeEventListener('resize', layoutControls);
     window.visualViewport?.removeEventListener('resize', layoutControls);
     this.events.off(Phaser.Scenes.Events.SHUTDOWN, releaseControls);
