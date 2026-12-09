@@ -1041,15 +1041,17 @@ function applyVSPowerup({ gx, gy, playerId }) {
 }
 
 function saveScore(finalScore, { countGame = true } = {}) {
-  if (storyScoreSubmission) return storyScoreSubmission;
-  if (finalScore <= 0) return storyScoreQueue;
+  const storyCompleted = gameMode === 'story' && state === 'VICTORY';
+  if (finalScore <= 0 && !storyCompleted) return storyScoreQueue;
   hiScore = Math.max(hiScore, finalScore);
-  if (storyScoreEvent?.finalScore !== finalScore || storyScoreEvent?.countGame !== countGame) {
-    storyScoreEvent = { finalScore, countGame, eventId: ArcadeApi.createEventId() };
+  if (storyScoreEvent?.finalScore === finalScore && storyScoreEvent.countGame === countGame && storyScoreEvent.storyCompleted === storyCompleted) {
+    if (storyScoreSubmission) return storyScoreSubmission;
+  } else {
+    storyScoreEvent = { finalScore, countGame, storyCompleted, eventId: ArcadeApi.createEventId() };
   }
   const { eventId } = storyScoreEvent;
   const submission = storyScoreQueue.then(() => ArcadeScoreManager.saveGameScore({
-    gameKey: 'cyberRun', score: finalScore, countGame, eventId
+    gameKey: 'cyberRun', score: finalScore, countGame, storyCompleted, eventId
   }));
   storyScoreSubmission = submission;
   storyScoreQueue = submission.catch(error => {

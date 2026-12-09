@@ -364,6 +364,7 @@ ArcadeApi.getSession().then(user => {
 }).catch(error => console.warn('Record non disponibile:', error));
 let scoreSaveTask = null;
 let scoreEventId = null;
+let deliveryComplete = false;
 let gameNavigationTask = null;
 let lives = 3;
 let currentLevel = 1;
@@ -576,6 +577,7 @@ function startGame() {
   clearMovement();
   scoreSaveTask = null;
   scoreEventId = null;
+  deliveryComplete = false;
   currentTheme = CHARACTERS[CHARACTER_LIST[selectedCharIndex]];
   score = 0;
   frame = 0;
@@ -713,7 +715,7 @@ function updateVehicles() {
       hitPlayer();
     }
 
-    if (panicTimer <= 0) {
+    if (panicModeActive && panicTimer <= 0 && gameState === 'playing') {
       panicModeActive = false;
       panicCooldown = 35 * 60;
       voidGy = ROWS + 3;
@@ -1396,9 +1398,9 @@ function drawScreens() {
     drawDashboardInset(boxX + 18, boxY + 369, boxW - 36, 141);
     drawGuideLabel('🎯 OBIETTIVO DEL VIDEOMAKER', contentX, boxY + 397, DASHBOARD.petrol);
     drawGuideLines([
-      '• Risali le tracce V1, V2, V3, V4...',
-      '• Raccogli Auto-Save, Proxy 2X e Scudi!',
-      '• Salva il progetto e fai l\'export finale!'
+      '• Risali le tracce fino alla V15.',
+      '• Resisti 20 secondi alla prima ondata Panico',
+      '  per consegnare il progetto!'
     ], contentX, boxY + 431, contentWidth);
 
     drawDashboardButton(BRIEFING_ACTION, 'AVANTI: REGOLE DI GIOCO ►');
@@ -1731,12 +1733,14 @@ function keyPressed(code) {
 function saveScore() {
   if (scoreSaveTask) return scoreSaveTask;
   const completedScore = score;
-  if (completedScore <= 0) return Promise.resolve();
+  if (completedScore <= 0 && !deliveryComplete) return Promise.resolve();
   highScore = Math.max(highScore, completedScore);
 
   scoreSaveTask = Promise.resolve().then(() => {
     scoreEventId ??= ArcadeApi.createEventId();
-    return ArcadeScoreManager.saveGameScore({ gameKey: 'deadlineDrive', score: completedScore, eventId: scoreEventId });
+    return ArcadeScoreManager.saveGameScore({
+      gameKey: 'deadlineDrive', score: completedScore, storyCompleted: deliveryComplete, eventId: scoreEventId
+    });
   }).catch(error => {
     scoreSaveTask = null;
     throw error;
@@ -1781,8 +1785,16 @@ function update() {
       saveBanner.elapsed++;
       if (--saveBanner.timer <= 0) saveBanner = null;
     }
+    const lastDeliveryTick = panicModeActive && panicWaveCount === 1 && panicTimer === 1;
     updateVehicles();
     if (gameState === 'playing') updatePlayer();
+    if (lastDeliveryTick && gameState === 'playing' && !deliveryComplete && !panicModeActive && panicCooldown > 0) {
+      deliveryComplete = true;
+      showSaveBanner('CONSEGNA COMPLETATA');
+      ArcadeScoreManager.saveGameScore({
+        gameKey: 'deadlineDrive', score, countGame: false, storyCompleted: true
+      }).catch(reportScoreSaveFailure);
+    }
   } else {
     menuFrame++;
   }

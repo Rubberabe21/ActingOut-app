@@ -19,7 +19,7 @@ try {
     $session = currentSession($db);
 
     $result = match ($action) {
-        'session' => ['user' => publicUser(sessionUser($db, $session))],
+        'session' => ['user' => publicUser(sessionUser($db, $session), $db)],
         'register' => registerAccount($db, $session, $body),
         'login' => logIn($db, $session, $body),
         'logout' => logOut($db, $session),

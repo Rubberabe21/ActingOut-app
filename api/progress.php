@@ -11,8 +11,14 @@ const SCORE_COLUMNS = [
 ];
 const MAX_SAFE_NUMBER = 9_007_199_254_740_991;
 const FILE_BOMBER = 'file-bomber';
+// These server-owned event IDs cannot collide with client submissions (which exclude colons).
+const CAMPAIGN_EVENTS = [
+    'cyberRun' => 'campaign:cyberRun',
+    'pixelPunch' => 'campaign:pixelPunch',
+    'deadlineDrive' => 'campaign:deadlineDrive',
+];
 
-function publicStats(array $user): array
+function publicStats(array $user, ?PDO $db = null): array
 {
     $stats = ['gamesPlayed' => (int) $user['games_played']];
     foreach (SCORE_COLUMNS as $key => $column) {
@@ -20,6 +26,15 @@ function publicStats(array $user): array
     }
     $stats['feedbackInvadersStoryCompleted'] = (bool) $user['feedback_invaders_story_completed']
         || $stats['feedbackInvadersEndless'] > 0;
+    $wins = $stats['feedbackInvadersStoryCompleted'] ? ['feedbackInvaders'] : [];
+    if ($db) {
+        $markers = query($db, "SELECT event_id FROM arcade_score_events WHERE user_id = ? AND event_id LIKE 'campaign:%'",
+            [$user['id']])->fetchAll(PDO::FETCH_COLUMN);
+        foreach (CAMPAIGN_EVENTS as $game => $marker) {
+            if (in_array($marker, $markers, true)) $wins[] = $game;
+        }
+    }
+    $stats['completedCampaigns'] = $wins;
     return $stats;
 }
 
@@ -41,15 +56,15 @@ function saveScore(PDO $db, ?array $session, array $body): array
     $completed = $body['storyCompleted'] ?? false;
     $eventId = $body['eventId'] ?? null;
     if (!is_int($score) || $score < 0 || $score > MAX_SAFE_NUMBER || !is_bool($countGame) || !is_bool($completed)
-        || ($completed && $game !== 'feedbackInvaders')
+        || ($completed && $game !== 'feedbackInvaders' && !isset(CAMPAIGN_EVENTS[$game]))
         || ($eventId !== null && (!is_string($eventId) || !preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/', $eventId)))) {
         invalidInput('Risultato non valido.');
     }
     if ($score === 0 && !$completed) {
-        return ['user' => publicUser($actor)];
+        return ['user' => publicUser($actor, $db)];
     }
 
-    $user = transaction($db, static function () use ($db, $session, $body, $column, $score, $countGame, $completed, $eventId): array {
+    $user = transaction($db, static function () use ($db, $session, $body, $game, $column, $score, $countGame, $completed, $eventId): array {
         $user = lockSessionUser($db, $session, $body);
         if ($eventId !== null) {
             try {
@@ -63,12 +78,16 @@ function saveScore(PDO $db, ?array $session, array $body): array
         }
         $score = max((int) $user[$column], $score);
         $games = min(MAX_SAFE_NUMBER, (int) $user['games_played'] + (int) $countGame);
-        $completed = (int) ($completed || (bool) $user['feedback_invaders_story_completed']);
+        if ($completed && isset(CAMPAIGN_EVENTS[$game])) {
+            query($db, 'INSERT INTO arcade_score_events (user_id, event_id) VALUES (?, ?)
+                        ON DUPLICATE KEY UPDATE event_id = VALUES(event_id)', [$user['id'], CAMPAIGN_EVENTS[$game]]);
+        }
+        $invadersCompleted = (int) (($game === 'feedbackInvaders' && $completed) || $user['feedback_invaders_story_completed']);
         query($db, "UPDATE arcade_users SET $column = ?, games_played = ?, feedback_invaders_story_completed = ? WHERE id = ?",
-            [$score, $games, $completed, $user['id']]);
-        return array_replace($user, [$column => $score, 'games_played' => $games, 'feedback_invaders_story_completed' => $completed]);
+            [$score, $games, $invadersCompleted, $user['id']]);
+        return array_replace($user, [$column => $score, 'games_played' => $games, 'feedback_invaders_story_completed' => $invadersCompleted]);
     });
-    return ['user' => publicUser($user)];
+    return ['user' => publicUser($user, $db)];
 }
 
 function mergeGuestProgress(PDO $db, string $accountId, string $guestId): void

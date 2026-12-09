@@ -7,11 +7,13 @@
   ArcadeApi.getSession().catch(error => console.warn('[PixelPunch] Sessione non disponibile:', error));
 
   function savePixelPunchScore({ score, scoreRun }) {
-    if (score <= 0) return Promise.resolve();
+    if (score <= 0 && !scoreRun.storyCompleted) return Promise.resolve();
     if (!scoreRun.task) {
       scoreRun.task = Promise.resolve().then(() => {
         scoreRun.eventId ??= ArcadeApi.createEventId?.() || crypto.randomUUID();
-        return ArcadeScoreManager.saveGameScore({ gameKey: 'pixelPunch', score, eventId: scoreRun.eventId });
+        return ArcadeScoreManager.saveGameScore({
+          gameKey: 'pixelPunch', score, storyCompleted: scoreRun.storyCompleted === true, eventId: scoreRun.eventId
+        });
       }).catch(error => {
         scoreRun.task = null;
         throw error;
@@ -2046,6 +2048,12 @@
           scale: enemy.isBoss ? 0.52 : 0.34, grow: 1.6, duration: 420, alpha: 0.9
         });
         this.score += enemy.isBoss ? 5000 : 250;
+        if (enemy.isBoss && this.stage === 5) {
+          this.scoreRun.storyCompleted = true;
+          ArcadeScoreManager.saveGameScore({
+            gameKey: 'pixelPunch', score: this.score, storyCompleted: true, countGame: false
+          }).catch(reportScoreSaveFailure);
+        }
         this.time.delayedCall(520, () => {
           if (!enemy.active) return;
           const x = enemy.x, y = enemy.y, wasBoss = enemy.isBoss;

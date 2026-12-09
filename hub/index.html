@@ -17,14 +17,14 @@
 <link rel="manifest" href="../manifest.json?v=20261209c">
 
 <script src="../shared/js/arcade-api.js?v=20261209n"></script>
-<script src="../shared/js/score-manager.js?v=20261207"></script>
+<script src="../shared/js/score-manager.js?v=20261209r"></script>
 
 <!-- Gestione Audio Centralizzata (Web Audio API) -->
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
 
 <link rel="stylesheet" href="hub.css?v=20261209q">
-<link rel="stylesheet" href="hub-flow.css?v=20261209q">
+<link rel="stylesheet" href="hub-flow.css?v=20261209r">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 </head>
 
@@ -235,22 +235,32 @@ CHIUDI CLASSIFICA
 </div>
 
 <div id="studio-scores-modal" class="flow-overlay" hidden>
-  <section class="flow-card" role="dialog" aria-modal="true" aria-labelledby="studio-scores-title">
-    <div class="studio-panel-heading">
-      <h2 id="studio-scores-title">I tuoi punteggi</h2>
+  <section class="flow-card score-cabinet" role="dialog" aria-modal="true" aria-labelledby="studio-scores-title" data-rank="0">
+    <header class="score-marquee">
+      <h2 id="studio-scores-title" aria-label="I tuoi punteggi">High score</h2>
       <button class="studio-panel-close" type="button" aria-label="Chiudi punteggi">×</button>
-    </div>
-    <dl class="studio-score-list" aria-label="Record personali">
-      <div><dt id="score-invaders-label">Feedback Invaders</dt><dd data-best="feedbackInvaders">—</dd></div>
-      <div id="score-endless-row" hidden><dt>Invaders · Infinita</dt><dd data-best="feedbackInvadersEndless">—</dd></div>
-      <div><dt>File Bomber</dt><dd data-best="cyberRun">—</dd></div>
-      <div><dt>Pixel Punch</dt><dd data-best="pixelPunch">—</dd></div>
-      <div><dt>Deadline Drive</dt><dd data-best="deadlineDrive">—</dd></div>
-    </dl>
-    <div class="studio-score-total"><span>Totale dei record</span><strong id="score-total">—</strong></div>
-    <div class="studio-score-rank">
-      <span>Soprannome gamer</span><strong id="score-rank">—</strong>
+    </header>
+    <div class="score-stage">
+      <div class="score-skyline" aria-hidden="true"></div>
+      <div class="score-emblem" aria-hidden="true"><i></i><b></b></div>
+      <span class="score-caption">Soprannome gamer</span>
+      <strong id="score-rank">—</strong>
+      <div class="score-level-line">
+        <span>LV. <b id="score-level">—/10</b></span>
+        <div id="score-rank-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
       <small id="score-next-rank" hidden></small>
+    </div>
+    <div class="score-ledger">
+      <div class="score-ledger-heading"><span>Titolo finale · <b id="score-wins">—/4</b> vinti</span><span>Record / PTS</span></div>
+      <dl class="studio-score-list" aria-label="Record personali">
+        <div data-campaign="feedbackInvaders"><dt><i data-win-mark role="img" aria-label="Campagna da completare"></i><span id="score-invaders-label">Feedback Invaders</span></dt><dd data-best="feedbackInvaders">—</dd></div>
+        <div id="score-endless-row" hidden><dt>Invaders · Infinita</dt><dd data-best="feedbackInvadersEndless">—</dd></div>
+        <div data-campaign="cyberRun"><dt><i data-win-mark role="img" aria-label="Campagna da completare"></i>File Bomber</dt><dd data-best="cyberRun">—</dd></div>
+        <div data-campaign="pixelPunch"><dt><i data-win-mark role="img" aria-label="Campagna da completare"></i>Pixel Punch</dt><dd data-best="pixelPunch">—</dd></div>
+        <div data-campaign="deadlineDrive"><dt><i data-win-mark role="img" aria-label="Campagna da completare"></i>Deadline Drive</dt><dd data-best="deadlineDrive">—</dd></div>
+      </dl>
+      <div class="studio-score-total"><span>Totale dei record</span><strong id="score-total">—</strong></div>
     </div>
     <p id="score-status" role="status" hidden></p>
   </section>
@@ -351,11 +361,14 @@ const studioMenu = document.getElementById('studio-menu-modal');
 const studioScores = document.getElementById('studio-scores-modal');
 const scoreRows = studioScores.querySelectorAll('[data-best]');
 const pointFormat = new Intl.NumberFormat('it-IT', { useGrouping: 'always' });
+// Four finished campaigns typically total about two million points.
+// The last title uses actual wins because a winning run's score varies.
+const rankStep = 200000n;
 const gamerRanks = [
-  [1000, 'Pollice caldo'], [5000, 'Joystick di quartiere'],
-  [20000, 'Boss della pausa caffè'], [60000, 'Terrore dei cabinati'],
-  [150000, 'Final boss in ciabatte'], [400000, 'Bug con le gambe'],
-  [1000000, 'Boss finale in partita IVA']
+  'Pollice caldo', 'Joystick di quartiere', 'Boss della pausa caffè',
+  'Spaccatasto di fiducia', 'Terrore dei cabinati', 'Domatore di glitch',
+  'Final boss in ciabatte', 'Bug con le gambe', 'Incubo del tasto Reset',
+  'Boss finale in partita IVA'
 ];
 const introModal = document.getElementById('intro-story-modal');
 const storyNext = document.getElementById('story-next-btn');
@@ -630,24 +643,49 @@ function updateHeaderDOM() {
     const value = Number(stats[cell.dataset.best]) || 0;
     const best = Number.isSafeInteger(value) && value >= 0 ? value : 0;
     cell.textContent = user ? pointFormat.format(best) : '—';
-    if (!cell.parentElement.hidden) total += BigInt(best);
+    if (cell.dataset.best !== 'feedbackInvadersEndless' || unlocked) total += BigInt(best);
   }
   const points = user ? pointFormat.format(total) : '—';
   document.getElementById('header-score-label').textContent = points + ' PTS';
   scoresButton.setAttribute('aria-label', user ? `I tuoi punteggi, ${points} punti` : 'I tuoi punteggi');
   document.getElementById('score-total').textContent = user ? points + ' PTS' : '—';
-  let earned, next;
-  for (const rank of gamerRanks) {
-    if (total < rank[0]) { next = rank; break; }
-    earned = rank;
-  }
-  document.getElementById('score-rank').textContent = user ? (earned?.[1] || 'Da sbloccare') : '—';
-  const hint = document.getElementById('score-next-rank');
-  hint.hidden = !user || !next;
-  hint.textContent = hint.hidden ? '' : `${earned ? 'Prossimo' : 'Primo'} titolo a ${pointFormat.format(next[0])} punti`;
+  renderGamerRank(user, total, unlocked);
   const status = document.getElementById('score-status');
   status.hidden = Boolean(user);
   status.textContent = user ? '' : 'Punteggi non disponibili. Riconnettiti per vederli.';
+}
+
+function renderGamerRank(user, total, invadersCleared) {
+  const wins = new Set(user ? window.ArcadeScoreManager?.completedCampaigns?.(user) ?? user.stats?.completedCampaigns ?? [] : []);
+  if (invadersCleared) wins.add('feedbackInvaders');
+  let cleared = 0;
+  for (const row of studioScores.querySelectorAll('[data-campaign]')) {
+    const won = wins.has(row.dataset.campaign);
+    if (won) cleared++;
+    row.classList.toggle('is-cleared', won);
+    row.querySelector('[data-win-mark]').setAttribute('aria-label',
+      !user ? 'Vittoria non disponibile' : won ? 'Gioco completato' : 'Gioco da completare');
+  }
+  const finalLevel = gamerRanks.length;
+  const level = cleared === 4 ? finalLevel : Math.min(finalLevel - 1, Number(total / rankStep));
+  studioScores.querySelector('.flow-card').dataset.rank = String(level);
+  document.getElementById('score-rank').textContent = user ? gamerRanks[level - 1] || 'A caccia del titolo' : '—';
+  document.getElementById('score-level').textContent = (user ? level : '—') + '/' + finalLevel;
+  document.getElementById('score-wins').textContent = (user ? cleared : '—') + '/4';
+  const meter = document.getElementById('score-rank-meter');
+  meter.classList.toggle('is-complete', level === finalLevel);
+  const partial = Number(total % rankStep) / Number(rankStep) * 100;
+  Array.from(meter.children).forEach((segment, index) => {
+    const charging = Boolean(user) && index === level && level < finalLevel - 1;
+    segment.classList.toggle('is-lit', index < level);
+    segment.classList.toggle('is-charging', charging);
+    segment.style.setProperty('--charge', charging ? partial + '%' : '0%');
+  });
+  const hint = document.getElementById('score-next-rank');
+  hint.hidden = !user || level === finalLevel;
+  if (hint.hidden) hint.textContent = '';
+  else if (level === finalLevel - 1) hint.textContent = 'Completa i quattro giochi per il titolo finale.';
+  else hint.textContent = `${gamerRanks[level]} a ${pointFormat.format(BigInt(level + 1) * rankStep)} PTS`;
 }
 
 const VIGLIANI_TEXT_OFFSET_X = 70;

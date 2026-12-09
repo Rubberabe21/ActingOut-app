@@ -10,7 +10,7 @@ const CHARACTERS = [
     'giulia.png', 'laura.png', 'guido.png', 'iris.png', 'tosatto.png', 'rache.png',
 ];
 
-function publicUser(array $user): array
+function publicUser(array $user, ?PDO $db = null): array
 {
     $account = $user['email'] !== null;
     return [
@@ -26,7 +26,7 @@ function publicUser(array $user): array
         'character' => storedCharacter($user['character']),
         'activity' => $user['activity'],
         'role' => $user['role'],
-        'stats' => publicStats($user),
+        'stats' => publicStats($user, $db),
     ];
 }
 
@@ -241,7 +241,7 @@ function registerAccount(PDO $db, ?array $session, array $body): array
         profileConflict($error);
     }
     writeCookie(...$cookie);
-    return ['user' => publicUser($user)];
+    return ['user' => publicUser($user, $db)];
 }
 
 function logIn(PDO $db, ?array $session, array $body): array
@@ -272,15 +272,15 @@ function logIn(PDO $db, ?array $session, array $body): array
         return [$user, insertSession($db, $user), $mergedGuestId];
     });
     writeCookie(...$cookie);
-    return ['user' => publicUser($user), 'mergedGuestId' => $mergedGuestId];
+    return ['user' => publicUser($user, $db), 'mergedGuestId' => $mergedGuestId];
 }
 
 function logOut(PDO $db, ?array $session): array
 {
     if ($session !== null && $session['user']['email'] === null) {
-        return ['user' => publicUser(sessionUser($db, $session))];
+        return ['user' => publicUser(sessionUser($db, $session), $db)];
     }
-    return ['user' => publicUser(createGuestSession($db, $session))];
+    return ['user' => publicUser(createGuestSession($db, $session), $db)];
 }
 
 function updateAccount(PDO $db, ?array $session, array $body): array
@@ -326,5 +326,5 @@ function updateAccount(PDO $db, ?array $session, array $body): array
     } catch (PDOException $error) {
         profileConflict($error);
     }
-    return ['user' => publicUser($user)];
+    return ['user' => publicUser($user, $db)];
 }

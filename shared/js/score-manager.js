@@ -2,6 +2,7 @@ const ArcadeScoreManager = (() => {
   const GAME_KEYS = [
     'feedbackInvaders', 'feedbackInvadersEndless', 'cyberRun', 'pixelPunch', 'deadlineDrive'
   ];
+  const CAMPAIGN_KEYS = GAME_KEYS.filter(key => key !== 'feedbackInvadersEndless');
   const pendingPrefix = 'arcade-pending-score:';
   const mergedPrefix = 'arcade-merged-guest:';
   const submissions = new Map();
@@ -21,7 +22,10 @@ const ArcadeScoreManager = (() => {
     const stats = value && typeof value === 'object' ? value : {};
     const result = { gamesPlayed: toSafeInteger(stats.gamesPlayed) };
     for (const key of GAME_KEYS) result[key] = toSafeInteger(stats[key]);
-    result.feedbackInvadersStoryCompleted = stats.feedbackInvadersStoryCompleted === true || result.feedbackInvadersEndless > 0;
+    const wins = new Set(Array.isArray(stats.completedCampaigns) ? stats.completedCampaigns : []);
+    if (stats.feedbackInvadersStoryCompleted === true || result.feedbackInvadersEndless > 0) wins.add('feedbackInvaders');
+    result.completedCampaigns = CAMPAIGN_KEYS.filter(key => wins.has(key));
+    result.feedbackInvadersStoryCompleted = wins.has('feedbackInvaders');
     return result;
   }
 
@@ -75,7 +79,16 @@ const ArcadeScoreManager = (() => {
   }
 
   function hasPendingStoryCompletion(userId = ArcadeApi.getUser()?.id || ArcadeApi.getLastKnownUserId()) {
-    return !!userId && pendingFor(userId).some(payload => payload.storyCompleted);
+    return !!userId && pendingFor(userId).some(payload => payload.gameKey === 'feedbackInvaders' && payload.storyCompleted === true);
+  }
+
+  function completedCampaigns(user = ArcadeApi.getUser()) {
+    if (!user?.id) return [];
+    const wins = new Set(normalizeStats(user.stats).completedCampaigns);
+    for (const payload of pendingFor(user.id)) {
+      if (payload.storyCompleted === true) wins.add(payload.gameKey);
+    }
+    return CAMPAIGN_KEYS.filter(key => wins.has(key));
   }
 
   function announcePending() {
@@ -99,6 +112,7 @@ const ArcadeScoreManager = (() => {
     const previous = normalizeStats(latest.stats);
     for (const key of [...GAME_KEYS, 'gamesPlayed']) stats[key] = Math.max(stats[key], previous[key]);
     stats.feedbackInvadersStoryCompleted ||= previous.feedbackInvadersStoryCompleted;
+    stats.completedCampaigns = CAMPAIGN_KEYS.filter(key => stats.completedCampaigns.includes(key) || previous.completedCampaigns.includes(key));
     return ArcadeApi.setUser({ ...latest, stats });
   }
 
@@ -166,7 +180,7 @@ const ArcadeScoreManager = (() => {
         gameKey,
         score: toSafeInteger(score),
         countGame,
-        storyCompleted: gameKey === 'feedbackInvaders' && storyCompleted === true,
+        storyCompleted: CAMPAIGN_KEYS.includes(gameKey) && storyCompleted === true,
         eventId,
         expectedUserId: ownerOf(playerId)
       };
@@ -206,7 +220,7 @@ const ArcadeScoreManager = (() => {
     void ArcadeApi.getSession({ refresh: true }).then(flushPendingScores).catch(() => {});
   });
 
-  return { normalizeStats, saveGameScore, flushPendingScores, hasPendingStoryCompletion };
+  return { normalizeStats, saveGameScore, flushPendingScores, hasPendingStoryCompletion, completedCampaigns };
 })();
 
 window.ArcadeScoreManager = ArcadeScoreManager;
