@@ -12,7 +12,9 @@ function overlay(id, html) {
     node = document.createElement('div');
     node.id = id;
     node.className = 'flow-overlay';
+    node.hidden = true;
     document.body.append(node);
+    window.observeStudioLayer?.(node);
     if (id === 'account-choice') bindDialogKeys(node, () => {
       node.querySelector('#login-back, #account-back, #stay-anon')?.click();
     });

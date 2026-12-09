@@ -5,8 +5,23 @@
   padding-inline: max(16px, env(safe-area-inset-left), env(safe-area-inset-right));
 }
 #landing {
+  background-color: #08090c;
   justify-content: flex-start;
   gap: clamp(20px, 5vh, 38px);
+}
+#characters { background-color: #100a22; }
+.landing-status-band {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1001;
+  height: env(safe-area-inset-top, 0px);
+  background-color: var(--arcade-edge-color);
+  pointer-events: none;
+}
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) and (orientation: portrait) {
+    .landing-status-band { height: max(12px, env(safe-area-inset-top, 0px)); }
+  }
 }
 #landing .logo {
   flex: none;

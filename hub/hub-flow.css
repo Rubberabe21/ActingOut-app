@@ -29,6 +29,7 @@
 }
 
 .flow-overlay, .auth-overlay {
+  --studio-surface-edge: var(--studio-panel);
   position: fixed;
   inset: 0;
   width: auto;
@@ -278,9 +279,10 @@
 }
 
 /* One CRT screen: rank sprite and energy meter above the player's score table. */
+#studio-scores-modal { --studio-surface-edge: #10152b; }
 .score-cabinet {
   --bezel: #396474;
-  --screen: #10152b;
+  --screen: var(--studio-surface-edge);
   --phosphor: #98f8ea;
   --coin-light: #d3efea;
   --coin-face: #80aeae;

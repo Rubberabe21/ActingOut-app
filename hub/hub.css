@@ -1,5 +1,7 @@
 :root {
-  --arcade-edge-color: #ddb0a3;
+  --studio-surface-edge: #ddb0a3;
+  --studio-loading-edge: #07131d;
+  --arcade-edge-color: var(--studio-loading-edge);
   --studio-floor: #ce9573;
   --studio-height: 100vh;
   --studio-safe-top: env(safe-area-inset-top, 0px);
@@ -50,23 +52,33 @@ overflow: hidden;
 overscroll-behavior: none;
 }
 
-.studio-status-band { display: none; }
+.studio-status-band {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 0;
+  z-index: 100;
+  background-color: var(--arcade-edge-color);
+  pointer-events: none;
+}
+
+:root[data-studio-panel] .studio-status-band {
+  height: var(--studio-safe-top);
+  z-index: 3001;
+}
 
 @supports (-webkit-touch-callout: none) {
   @media (pointer: coarse) and (orientation: portrait) {
-    /* A real fixed edge lets iOS use the wall colour for its own status bar.
-       On edge-to-edge displays the same colour is painted behind the clock. */
+    /* iOS can sample the top edge even when the browser reports a zero inset. */
     .studio-status-band {
-      display: block;
-      position: fixed;
-      inset: 0 0 auto;
       height: max(12px, var(--studio-header-top));
-      z-index: 100;
-      background-color: var(--arcade-edge-color);
-      pointer-events: none;
+    }
+    :root[data-studio-panel] .studio-status-band {
+      height: max(12px, var(--studio-safe-top));
     }
   }
 }
+
+#game-wrapper[data-advice-open] { --studio-surface-edge: #2a2124; }
 
 #game-wrapper {
 --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -156,6 +168,8 @@ object-fit: fill !important;
   animation: studio-logo-pulse 3.6s ease-in-out infinite;
 }
 
+#game-wrapper[data-advice-open] #studio-logo { visibility: hidden; }
+
 @keyframes studio-logo-pulse {
   50% { transform: scale(1.03); }
 }
@@ -236,6 +250,7 @@ object-fit: fill !important;
 
 /* Caricamento dello Studio */
 #hub-loader {
+  --studio-surface-edge: var(--studio-loading-edge);
   position: fixed;
   inset: 0;
   z-index: 500;
@@ -244,7 +259,7 @@ object-fit: fill !important;
   padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
     max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   background:
-    radial-gradient(ellipse at center, transparent 10%, #07131d 90%),
+    radial-gradient(ellipse at center, transparent 10%, var(--studio-surface-edge) 90%),
     radial-gradient(circle, #405361 1px, transparent 1.2px) center / 18px 18px,
     #102533;
 }
@@ -1047,6 +1062,8 @@ opacity: 0.5;
     background-repeat: repeat, repeat-x;
     background-size: 100% 4px, auto var(--studio-height);
   }
+
+  html.arcade-artwork[data-studio-panel] { background-image: none; }
 
   #game-wrapper {
     background: var(--studio-floor) url("../assets/hub/background.png") center bottom / auto 100% repeat-x;

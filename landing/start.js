@@ -13,6 +13,20 @@ const poseFiles = {
 let pos = 0;
 let promptEvent;
 
+function updateLandingEdge() {
+  const surface = document.querySelector('.overlay:not([hidden]) .modal') || document.querySelector('.screen.active');
+  const color = getComputedStyle(surface).backgroundColor;
+  document.documentElement.style.setProperty('--arcade-edge-color', color);
+  document.querySelector('meta[name="theme-color"]').content = color;
+}
+
+const landingEdgeObserver = new MutationObserver(updateLandingEdge);
+for (const surface of document.querySelectorAll('.screen, .overlay')) {
+  landingEdgeObserver.observe(surface, { attributes: true, attributeFilter: ['class', 'hidden'] });
+}
+window.addEventListener('pageshow', updateLandingEdge);
+updateLandingEdge();
+
 function landingStorage(area, method, ...values) {
   try { return window[area][method](...values); }
   catch { return null; }
