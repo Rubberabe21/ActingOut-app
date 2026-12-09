@@ -8,6 +8,12 @@
   :root { --studio-height: 100dvh; }
 }
 
+@supports (height: 100lvh) {
+  @media (orientation: portrait) {
+    :root[data-ios-web-app] { --studio-height: 100lvh; }
+  }
+}
+
 *, *:focus, *:active, canvas, button, input, select, div, a {
 box-sizing: border-box;
 user-select: none;
