@@ -43,6 +43,7 @@ overscroll-behavior: none;
 }
 
 #game-wrapper {
+--studio-safe-bottom: env(safe-area-inset-bottom, 0px);
 position: fixed;
 top: 0;
 left: 0;
@@ -945,6 +946,7 @@ opacity: 0.5;
   body {
     position: relative;
     height: var(--studio-height);
+    min-height: var(--studio-visual-height, 0px);
   }
 
   #game-wrapper { position: absolute; inset-block: 0; height: auto; }
@@ -953,7 +955,22 @@ opacity: 0.5;
 }
 
 @media (display-mode: standalone) {
-  html.arcade-artwork, body { background-color: var(--studio-floor); }
-  body { min-height: 100%; }
+  html.arcade-artwork {
+    background-color: var(--studio-floor);
+    background-image: url("../assets/hub/background.png");
+    background-position: center bottom;
+    background-repeat: repeat-x;
+    background-size: auto var(--studio-height);
+  }
+
+  body {
+    min-height: max(100%, var(--studio-visual-height, 0px));
+    background-color: transparent;
+  }
+
+  .crt-overlay {
+    -webkit-mask-image: linear-gradient(black calc(100% - 14px), transparent);
+    mask-image: linear-gradient(black calc(100% - 14px), transparent);
+  }
   #studio-masthead { inset-block-start: calc(env(safe-area-inset-top, 0px) + 16px); }
 }

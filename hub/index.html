@@ -20,7 +20,7 @@
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
 
-<link rel="stylesheet" href="hub.css?v=20261209d">
+<link rel="stylesheet" href="hub.css?v=20261209e">
 <link rel="stylesheet" href="hub-flow.css?v=20261209c">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 </head>
@@ -292,6 +292,20 @@ const gamesButton = document.getElementById('header-games-btn');
 const introModal = document.getElementById('intro-story-modal');
 const storyNext = document.getElementById('story-next-btn');
 const hubControls = document.getElementById('top-header-bar');
+
+if (window.visualViewport) {
+  const updateStudioViewport = () => {
+    const { height, offsetTop, scale } = window.visualViewport;
+    if (scale === 1 && height > 0) {
+      document.documentElement.style.setProperty('--studio-visual-height', `${Math.ceil(height + offsetTop)}px`);
+    }
+  };
+  window.visualViewport.addEventListener('resize', updateStudioViewport);
+  window.visualViewport.addEventListener('scroll', updateStudioViewport);
+  window.addEventListener('pageshow', updateStudioViewport);
+  updateStudioViewport();
+}
+
 document.body.append(quickGames, introModal, document.getElementById('profile-modal'), document.getElementById('leaderboard-modal'));
 const returningFromGame = studioSessionPrefs.get('arcade_game_pending') === 'true' || studioPrefs.get('arcade_game_pending') === 'true';
 
@@ -1103,16 +1117,7 @@ setupTouchControls(width, height) {
   this.isMovingLeft = false;
   this.isMovingRight = false;
 
-  const deckTop = height - 125;
-  const deckHeight = 88;
-  const buttonY = deckTop + deckHeight / 2;
-  const deck = this.add.graphics().setScrollFactor(0).setDepth(100);
-  deck.fillStyle(0x000e19, 0.55);
-  deck.fillRoundedRect(12, deckTop + 4, width - 24, deckHeight, 16);
-  deck.fillStyle(0x081c2c, 0.94);
-  deck.fillRoundedRect(12, deckTop, width - 24, deckHeight, 16);
-  deck.lineStyle(1, 0x496475, 1);
-  deck.strokeRoundedRect(12, deckTop, width - 24, deckHeight, 16);
+  const buttonY = height - 50;
 
   const createDirectionButton = (x, direction, onPress) => {
     const key = this.add.container(x, buttonY).setScrollFactor(0).setDepth(102);
@@ -1147,10 +1152,11 @@ setupTouchControls(width, height) {
     key.on('pointerdown', () => setPressed(true));
     key.on('pointerup', () => setPressed(false));
     key.on('pointerout', () => setPressed(false));
+    return key;
   };
 
-  createDirectionButton(55, -1, pressed => { this.isMovingLeft = pressed; });
-  createDirectionButton(125, 1, pressed => { this.isMovingRight = pressed; });
+  const left = createDirectionButton(55, -1, pressed => { this.isMovingLeft = pressed; });
+  const right = createDirectionButton(125, 1, pressed => { this.isMovingRight = pressed; });
 
   const action = this.add.container(width - 61, buttonY).setScrollFactor(0).setDepth(102);
   this.actionAura = this.add.graphics().setVisible(false);
@@ -1183,6 +1189,24 @@ setupTouchControls(width, height) {
   });
   action.on('pointerup', () => drawAction(false));
   action.on('pointerout', () => drawAction(false));
+
+  const canvas = this.game.canvas;
+  const wrapper = document.getElementById('game-wrapper');
+  const layoutControls = () => {
+    const safeBottom = parseFloat(getComputedStyle(wrapper).getPropertyValue('--studio-safe-bottom')) || 0;
+    const canvasHeight = canvas.getBoundingClientRect().height || height;
+    const safeCenter = height - 35 - (safeBottom + 6) * height / canvasHeight;
+    const y = Math.floor(Math.min(buttonY, safeCenter));
+    for (const control of [left, right, action]) control.setY(y);
+  };
+  layoutControls();
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(layoutControls) : null;
+  observer?.observe(canvas);
+  window.addEventListener('resize', layoutControls);
+  this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    observer?.disconnect();
+    window.removeEventListener('resize', layoutControls);
+  });
 }
 
 interact() {
