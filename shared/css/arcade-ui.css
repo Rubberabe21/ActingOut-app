@@ -1,10 +1,10 @@
-/* Safari paints the status area from the color at the top edge of the page. */
+/* Keep the document background behind scenes that draw to the viewport edge. */
 html {
   background-color: var(--arcade-edge-color);
   color-scheme: dark;
 }
 
-html::before {
+html:not(.arcade-artwork)::before {
   content: "";
   position: fixed;
   inset: 0 0 auto;

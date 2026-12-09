@@ -875,3 +875,9 @@
     animation-duration: 0.001s;
   }
 }
+
+@media (hover: none) and (pointer: coarse) {
+  #intro-story-modal {
+    background: linear-gradient(transparent, rgb(4 14 23 / 84%) 36px) !important;
+  }
+}

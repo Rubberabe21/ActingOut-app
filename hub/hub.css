@@ -1,3 +1,5 @@
+:root { --arcade-edge-color: #10283a; }
+
 *, *:focus, *:active, canvas, button, input, select, div, a {
 box-sizing: border-box;
 user-select: none;
@@ -898,16 +900,14 @@ box-shadow: inset 0 0 25px rgba(0, 0, 0, 0.3);
 opacity: 0.5;
 }
 
-.studio-status-area { display: none; }
-
 @media (hover: none) and (pointer: coarse) {
-  .studio-status-area {
-    display: block;
-    position: fixed;
-    inset: 0 0 auto;
-    z-index: 9800;
-    height: max(8px, env(safe-area-inset-top, 0px));
-    background-color: var(--arcade-edge-color);
-    pointer-events: none;
+  :root {
+    --arcade-edge-color: #d1a598;
+    color-scheme: light;
   }
+
+  /* Keep the scene in the document so Safari can extend its backdrop color. */
+  body { position: relative; }
+  #game-wrapper, #intro-story-modal { position: absolute; }
+  #game-wrapper, #game-container { background-color: var(--arcade-edge-color); }
 }
