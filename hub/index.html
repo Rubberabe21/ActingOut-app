@@ -23,8 +23,8 @@
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
 
-<link rel="stylesheet" href="hub.css?v=20261209m">
-<link rel="stylesheet" href="hub-flow.css?v=20261209p">
+<link rel="stylesheet" href="hub.css?v=20261209q">
+<link rel="stylesheet" href="hub-flow.css?v=20261209q">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 </head>
 
@@ -56,19 +56,14 @@
 
 <div id="studio-masthead">
 <div id="top-header-bar" role="group" aria-label="Comandi dello studio">
-<button id="header-user-btn" class="header-btn" type="button">
-<span class="hub-header-icon hub-header-person" aria-hidden="true"></span>
-<span id="header-user-label" class="hub-header-label">LOGIN</span>
+<button id="header-menu-btn" class="header-btn" type="button" aria-haspopup="dialog" aria-controls="studio-menu-modal" aria-expanded="false">
+<span class="hub-menu-icon" aria-hidden="true"></span>
+<span class="hub-header-label">MENU</span>
 </button>
 
-<button id="header-games-btn" class="header-btn" type="button">
-<span class="hub-header-icon hub-header-arcade" aria-hidden="true"></span>
-<span class="hub-header-label">GIOCHI</span>
-</button>
-
-<button id="header-score-btn" class="header-btn" type="button">
+<button id="header-score-btn" class="header-btn" type="button" aria-label="I tuoi punteggi" aria-haspopup="dialog" aria-controls="studio-scores-modal" aria-expanded="false">
 <span class="hub-header-icon hub-header-bolt" aria-hidden="true">ϟ</span>
-<span id="header-score-label" class="hub-header-label">0 PTS</span>
+<span id="header-score-label" class="hub-header-label">— PTS</span>
 </button>
 </div>
 <img id="studio-logo" src="../assets/hub/logo.png" alt="Acting Arcade" width="1536" height="1024" draggable="false">
@@ -102,7 +97,7 @@
 
 <!-- PROFILO GIOCATORE CON LIBRERIA GIOCHI E MODIFICA -->
 <div id="profile-modal" class="auth-overlay" style="display: none;">
-<div class="auth-box">
+<div class="auth-box" role="dialog" aria-modal="true" aria-label="Profilo giocatore">
 
 <div class="profile-card-header">
 <div class="profile-avatar-row">
@@ -227,6 +222,40 @@ CHIUDI CLASSIFICA
 
 </div>
 
+<div id="studio-menu-modal" class="flow-overlay" hidden>
+  <section class="flow-card" role="dialog" aria-modal="true" aria-labelledby="studio-menu-title">
+    <div class="studio-panel-heading">
+      <h2 id="studio-menu-title">Menu</h2>
+      <button class="studio-panel-close" type="button" aria-label="Chiudi menu">×</button>
+    </div>
+    <button id="header-user-btn" class="studio-menu-item" type="button"><span id="header-user-label">LOGIN</span></button>
+    <button id="header-games-btn" class="studio-menu-item" type="button">GIOCHI</button>
+    <button id="menu-character-btn" class="studio-menu-item" type="button">CAMBIA PERSONAGGIO</button>
+  </section>
+</div>
+
+<div id="studio-scores-modal" class="flow-overlay" hidden>
+  <section class="flow-card" role="dialog" aria-modal="true" aria-labelledby="studio-scores-title">
+    <div class="studio-panel-heading">
+      <h2 id="studio-scores-title">I tuoi punteggi</h2>
+      <button class="studio-panel-close" type="button" aria-label="Chiudi punteggi">×</button>
+    </div>
+    <dl class="studio-score-list" aria-label="Record personali">
+      <div><dt id="score-invaders-label">Feedback Invaders</dt><dd data-best="feedbackInvaders">—</dd></div>
+      <div id="score-endless-row" hidden><dt>Invaders · Infinita</dt><dd data-best="feedbackInvadersEndless">—</dd></div>
+      <div><dt>File Bomber</dt><dd data-best="cyberRun">—</dd></div>
+      <div><dt>Pixel Punch</dt><dd data-best="pixelPunch">—</dd></div>
+      <div><dt>Deadline Drive</dt><dd data-best="deadlineDrive">—</dd></div>
+    </dl>
+    <div class="studio-score-total"><span>Totale dei record</span><strong id="score-total">—</strong></div>
+    <div class="studio-score-rank">
+      <span>Soprannome gamer</span><strong id="score-rank">—</strong>
+      <small id="score-next-rank" hidden></small>
+    </div>
+    <p id="score-status" role="status" hidden></p>
+  </section>
+</div>
+
 <script>
 const AVATAR_LIST = Array.from({ length: 102 }, (_, i) => `assets/avatars/testa${i + 1}.png`);
 const resolveAppAsset = path => path?.startsWith('assets/') ? `../${path}` : path;
@@ -316,6 +345,18 @@ function clearRequestedCharacter() {
 
 const quickGames = document.getElementById('quick-games-modal');
 const gamesButton = document.getElementById('header-games-btn');
+const menuButton = document.getElementById('header-menu-btn');
+const scoresButton = document.getElementById('header-score-btn');
+const studioMenu = document.getElementById('studio-menu-modal');
+const studioScores = document.getElementById('studio-scores-modal');
+const scoreRows = studioScores.querySelectorAll('[data-best]');
+const pointFormat = new Intl.NumberFormat('it-IT', { useGrouping: 'always' });
+const gamerRanks = [
+  [1000, 'Pollice caldo'], [5000, 'Joystick di quartiere'],
+  [20000, 'Boss della pausa caffè'], [60000, 'Terrore dei cabinati'],
+  [150000, 'Final boss in ciabatte'], [400000, 'Bug con le gambe'],
+  [1000000, 'Boss finale in partita IVA']
+];
 const introModal = document.getElementById('intro-story-modal');
 const storyNext = document.getElementById('story-next-btn');
 const hubControls = document.getElementById('top-header-bar');
@@ -364,8 +405,65 @@ function closeIntro() {
   studioPrefs.set('arcade_hub_intro_seen', 'true');
   introModal.style.display = 'none';
   hubControls.inert = false;
-  gamesButton.focus({ preventScroll: true });
+  menuButton.focus({ preventScroll: true });
 }
+
+function openHeaderPanel(panel, button, focusTarget) {
+  panel.hidden = false;
+  button.setAttribute('aria-expanded', 'true');
+  studioWrapper.inert = true;
+  focusTarget.focus({ preventScroll: true });
+}
+
+function closeHeaderPanel(panel, button, returnFocus = true) {
+  panel.hidden = true;
+  button.setAttribute('aria-expanded', 'false');
+  studioWrapper.inert = studioState !== 'ready';
+  if (returnFocus && !studioWrapper.inert) button.focus({ preventScroll: true });
+}
+
+function openStudioMenu(focusTarget = document.getElementById('header-user-btn')) {
+  openHeaderPanel(studioMenu, menuButton, focusTarget);
+}
+
+function leaveStudioMenu() {
+  closeHeaderPanel(studioMenu, menuButton, false);
+}
+
+function bindDialogKeys(panel, close) {
+  panel.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const controls = Array.from(panel.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), [href]'))
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+    if (!controls.length) return;
+    const first = controls[0], last = controls[controls.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault(); last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault(); first.focus();
+    }
+  });
+}
+
+for (const [panel, button] of [[studioMenu, menuButton], [studioScores, scoresButton]]) {
+  const dismiss = () => closeHeaderPanel(panel, button);
+  bindDialogKeys(panel, dismiss);
+  panel.querySelector('.studio-panel-close').addEventListener('click', dismiss);
+  panel.addEventListener('click', event => { if (event.target === panel) dismiss(); });
+}
+menuButton.addEventListener('click', () => openStudioMenu());
+scoresButton.addEventListener('click', () => {
+  updateHeaderDOM();
+  openHeaderPanel(studioScores, scoresButton, studioScores.querySelector('.studio-panel-close'));
+  if (!window.ArcadeApi?.getUser()) void loadHubSession({ refresh: true });
+});
+
 function openQuickGames() {
   hubControls.inert = true;
   quickGames.hidden = false;
@@ -378,7 +476,7 @@ function closeQuickGames() {
     studioLoader.hidden = false;
     retryStudioButton.focus();
   } else {
-    gamesButton.focus();
+    menuButton.focus();
   }
 }
 function launchArcadeGame(url) {
@@ -386,7 +484,7 @@ function launchArcadeGame(url) {
   studioSessionPrefs.set('arcade_game_pending', 'true');
   window.location.replace(url);
 }
-gamesButton.addEventListener('click', openQuickGames);
+gamesButton.addEventListener('click', () => { leaveStudioMenu(); openQuickGames(); });
 retryStudioButton.addEventListener('click', () => startStudio(true));
 document.getElementById('fallback-games').addEventListener('click', () => {
   studioLoader.hidden = true;
@@ -406,14 +504,7 @@ introModal.addEventListener('keydown', event => {
   }
 });
 document.getElementById('close-quick-games').addEventListener('click', closeQuickGames);
-quickGames.addEventListener('keydown', event => {
-  if (event.key === 'Escape') closeQuickGames();
-  if (event.key !== 'Tab') return;
-  const buttons = Array.from(quickGames.querySelectorAll('button'));
-  const index = buttons.indexOf(document.activeElement);
-  event.preventDefault();
-  buttons[(index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus();
-});
+bindDialogKeys(quickGames, closeQuickGames);
 quickGames.querySelectorAll('[data-arcade-url]').forEach(button => {
   button.addEventListener('click', () => launchArcadeGame(button.dataset.arcadeUrl));
 });
@@ -528,13 +619,35 @@ archive.forEach(item => {
 }
 
 function updateHeaderDOM() {
-const userLabel = document.getElementById('header-user-label');
-const scoreLabel = document.getElementById('header-score-label');
-const user = window.ArcadeApi?.getUser();
-userLabel.textContent = user?.account ? user.username : 'LOGIN';
-const stats = user?.stats || {};
-const totalPts = (stats.feedbackInvaders || 0) + (stats.cyberRun || 0) + (stats.pixelPunch || 0) + (stats.deadlineDrive || 0);
-scoreLabel.textContent = `${totalPts.toLocaleString()} PTS`;
+  const user = window.ArcadeApi?.getUser();
+  document.getElementById('header-user-label').textContent = user?.account ? user.username : 'LOGIN';
+  const stats = window.ArcadeScoreManager?.normalizeStats(user?.stats) || user?.stats || {};
+  const unlocked = hasEndlessRecordBoard(user, stats);
+  document.getElementById('score-endless-row').hidden = !unlocked;
+  document.getElementById('score-invaders-label').textContent = unlocked ? 'Invaders · Storia' : 'Feedback Invaders';
+  let total = 0n;
+  for (const cell of scoreRows) {
+    const value = Number(stats[cell.dataset.best]) || 0;
+    const best = Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    cell.textContent = user ? pointFormat.format(best) : '—';
+    if (!cell.parentElement.hidden) total += BigInt(best);
+  }
+  const points = user ? pointFormat.format(total) : '—';
+  document.getElementById('header-score-label').textContent = points + ' PTS';
+  scoresButton.setAttribute('aria-label', user ? `I tuoi punteggi, ${points} punti` : 'I tuoi punteggi');
+  document.getElementById('score-total').textContent = user ? points + ' PTS' : '—';
+  let earned, next;
+  for (const rank of gamerRanks) {
+    if (total < rank[0]) { next = rank; break; }
+    earned = rank;
+  }
+  document.getElementById('score-rank').textContent = user ? (earned?.[1] || 'Da sbloccare') : '—';
+  const hint = document.getElementById('score-next-rank');
+  hint.hidden = !user || !next;
+  hint.textContent = hint.hidden ? '' : `${earned ? 'Prossimo' : 'Primo'} titolo a ${pointFormat.format(next[0])} punti`;
+  const status = document.getElementById('score-status');
+  status.hidden = Boolean(user);
+  status.textContent = user ? '' : 'Punteggi non disponibili. Riconnettiti per vederli.';
 }
 
 const VIGLIANI_TEXT_OFFSET_X = 70;
@@ -792,7 +905,7 @@ this.time.delayedCall(600, () => {
   studioState = 'ready';
   studioPrefs.set('arcade_hub_character', this.selectedSkin);
   studioLoader.hidden = true;
-  studioWrapper.inert = false;
+  studioWrapper.inert = !studioMenu.hidden || !studioScores.hidden;
 
   // SE È IL PRIMO INGRESSO, APRE SUBITO LA MODALE RACCONTO A TUTTO SCHERMO
   if (isFirstHubTime && !returningFromGame) {
@@ -1721,12 +1834,14 @@ document.getElementById('leaderboard-modal').style.display = 'flex';
 switchLBTab(gameKey || currentLBGameKey);
 }
 
+function hasEndlessRecordBoard(user, stats) {
+return Boolean(user && (stats?.feedbackInvadersStoryCompleted || Number(stats?.feedbackInvadersEndless) > 0 ||
+  window.ArcadeScoreManager?.hasPendingStoryCompletion(user.id)));
+}
+
 function updateLeaderboardTabs() {
 const user = window.ArcadeApi?.getUser();
-const scores = window.ArcadeScoreManager;
-const stats = scores?.normalizeStats(user?.stats) || user?.stats;
-const unlocked = Boolean(user && (stats?.feedbackInvadersStoryCompleted || Number(stats?.feedbackInvadersEndless) > 0 ||
-  scores?.hasPendingStoryCompletion(user.id)));
+const unlocked = hasEndlessRecordBoard(user, user?.stats);
 const storyTab = document.getElementById('tab-feedbackInvaders');
 const endlessTab = document.getElementById('tab-feedbackInvadersEndless');
 storyTab.textContent = unlocked ? 'INVADERS · STORIA' : 'INVADERS';
@@ -1790,6 +1905,7 @@ listEl.innerHTML = records.map(r => `
 
 document.getElementById('profile-close-btn').addEventListener('click', () => {
 document.getElementById('profile-modal').style.display = 'none';
+menuButton.focus();
 });
 
 document.getElementById('lb-close-btn').addEventListener('click', () => {
@@ -1818,6 +1934,6 @@ try {
 void startStudio();
 </script>
 
-<script src="hub-flow.js?v=20261209p"></script>
+<script src="hub-flow.js?v=20261209q"></script>
 </body>
 </html>

@@ -182,8 +182,7 @@ object-fit: fill !important;
   pointer-events: auto;
 }
 
-#top-header-bar #header-user-btn { max-width: 43%; }
-#top-header-bar #header-games-btn { flex: 0 0 auto; border-color: #b9787c; }
+#header-menu-btn { flex: 0 0 auto; }
 #top-header-bar #header-score-btn {
   margin-inline-start: auto;
   font: 700 11px/1 'Atkinson Hyperlegible Next', system-ui, sans-serif;
@@ -207,23 +206,13 @@ object-fit: fill !important;
   color: #72d6cf;
 }
 
-.hub-header-person::before,
-.hub-header-person::after {
-  position: absolute;
-  content: '';
-  box-sizing: border-box;
-  border: 1px solid currentColor;
-}
-
-.hub-header-person::before { top: 0; left: 3px; width: 6px; height: 6px; border-radius: 50%; }
-.hub-header-person::after { bottom: 0; left: 1px; width: 10px; height: 5px; border-radius: 5px 5px 2px 2px; }
-
-.hub-header-arcade {
-  width: 10px;
-  height: 10px;
-  border: 1px solid #fa8c90;
-  border-radius: 2px;
-  background: linear-gradient(#fa8c90, #fa8c90) center / 4px 2px no-repeat;
+.hub-menu-icon {
+  flex: none;
+  width: 15px;
+  height: 12px;
+  border-block: 2px solid currentColor;
+  color: #82e0d9;
+  background: linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat;
 }
 
 .hub-header-bolt { width: auto; height: auto; font-size: 15px; }

@@ -1,7 +1,7 @@
 const CACHE = 'acting-arcade-shell-v9';
 const SHELL = [
   './index.html', './landing/start.css?v=20261209a', './landing/start.js?v=20261209p',
-  './hub/index.html', './hub/hub-flow.css?v=20261209p', './hub/hub-flow.js?v=20261209p',
+  './hub/index.html', './hub/hub.css?v=20261209q', './hub/hub-flow.css?v=20261209q', './hub/hub-flow.js?v=20261209q',
   './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261209n',
   './shared/js/score-manager.js?v=20261207', './manifest.json?v=20261209c',
   './assets/icon.png', './assets/hub/logo.png', './assets/hub/sfondostart.png', './assets/hub/player/tommi.png'

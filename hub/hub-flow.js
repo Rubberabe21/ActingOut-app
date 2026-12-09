@@ -13,6 +13,9 @@ function overlay(id, html) {
     node.id = id;
     node.className = 'flow-overlay';
     document.body.append(node);
+    if (id === 'account-choice') bindDialogKeys(node, () => {
+      node.querySelector('#login-back, #account-back, #stay-anon')?.click();
+    });
   }
   node.innerHTML = `<section class="flow-card" role="dialog" aria-modal="true" aria-labelledby="${id}-title">${html}</section>`;
   node.hidden = false;
@@ -30,7 +33,7 @@ function accountChoice() {
     <button id="stay-anon" class="flow-secondary">RESTA ANONIMO</button>`);
   $('stay-anon').onclick = () => {
     close('account-choice');
-    $('header-games-btn').focus();
+    menuButton.focus();
   };
   $('create-account').onclick = () => accountForm();
   $('create-account').focus();
@@ -64,18 +67,13 @@ function loginForm() {
       <p id="hub-login-error" class="flow-error" role="status"></p>
       <button type="submit" class="flow-primary">ENTRA</button>
       <button type="button" id="new-account" class="flow-secondary">CREA ACCOUNT</button>
-      <button type="button" id="guest-character" class="flow-secondary">PERSONAGGIO DELLO STUDIO</button>
       <button type="button" id="login-back" class="flow-secondary">INDIETRO</button>
     </form>`);
   $('hub-login-form').onsubmit = login;
   $('new-account').onclick = () => accountForm(loginForm);
-  $('guest-character').onclick = () => {
-    close('account-choice');
-    characterPicker($('header-user-btn'));
-  };
   $('login-back').onclick = () => {
     close('account-choice');
-    $('header-user-btn').focus();
+    openStudioMenu($('header-user-btn'));
   };
   $('hub-login-email').focus();
 }
@@ -96,7 +94,7 @@ async function login(event) {
   const email = norm($('hub-login-email').value);
   const user = await authenticate(event.currentTarget, $('hub-login-error'), 'login', { email });
   if (!user) return;
-  if (studioState === 'ready') $('header-user-btn').focus();
+  if (studioState === 'ready') menuButton.focus();
 }
 
 async function authenticate(form, errorMessage, action, payload) {
@@ -149,7 +147,7 @@ async function saveCharacter(file) {
   close('character-picker');
   $('profile-modal').style.display = 'none';
   api.setUser(user);
-  if (studioState === 'ready') $('header-user-btn').focus();
+  if (studioState === 'ready') menuButton.focus();
 }
 const poseFiles = {
   'iris.png': 'iris_frontale.png',
@@ -185,7 +183,11 @@ function drawCharacter() {
   $('flow-prev').onclick = () => step(-1, 'flow-prev');
   $('flow-next').onclick = () => step(1, 'flow-next');
   const cancel = $('flow-cancel-char');
-  cancel.onclick = () => { close('character-picker'); pickerTrigger?.focus(); };
+  cancel.onclick = () => {
+    close('character-picker');
+    if (pickerTrigger === $('menu-character-btn')) openStudioMenu(pickerTrigger);
+    else pickerTrigger?.focus();
+  };
   $('character-picker').onkeydown = event => {
     if (cancel.disabled) return;
     if (event.key === 'Escape') { event.preventDefault(); cancel.click(); }
@@ -221,8 +223,19 @@ function addProfileActions() {
   button.onclick = () => characterPicker(button);
   tabs.before(button);
 }
-$('header-user-btn').addEventListener('click', () => isGuest() ? loginForm() : openProfileModal());
-$('header-score-btn').addEventListener('click', () => isGuest() ? accountForm() : openProfileModal());
+$('header-user-btn').addEventListener('click', () => {
+  leaveStudioMenu();
+  if (isGuest()) loginForm();
+  else {
+    openProfileModal();
+    $('toggle-edit-btn').focus();
+  }
+});
+$('menu-character-btn').addEventListener('click', event => {
+  leaveStudioMenu();
+  characterPicker(event.currentTarget);
+});
+bindDialogKeys($('profile-modal'), () => $('profile-close-btn').click());
 function showGamePointer(){if(document.querySelector('.game-pointer'))return;const tip=document.createElement('div');tip.className='game-pointer';tip.innerHTML='<img src="../assets/hub/freccia_giocare.png" alt="Per giocare, vai a destra">';($('game-wrapper')||document.body).append(tip)}
 const storyModal=$('intro-story-modal'),storyObserver=new MutationObserver(()=>{if(storyModal.style.display==='none'&&studioPrefs.get('arcade_hub_intro_seen')==='true')showGamePointer()});storyObserver.observe(storyModal,{attributes:true,attributeFilter:['style']});
 function offerGameSignup(user) {
@@ -234,11 +247,22 @@ function offerGameSignup(user) {
   studioSessionPrefs.remove('arcade_game_pending');
   studioPrefs.remove('arcade_game_pending');
   if (user.account || signupAfterGame === 'shown' || (!gamePending && signupAfterGame !== 'requested')) return;
-  setTimeout(() => {
+  function showWhenAvailable() {
     if (!isGuest() || $('account-choice')?.hidden === false) return;
+    const activePanel = document.querySelector('.flow-overlay:not([hidden])');
+    if (activePanel) {
+      const observer = new MutationObserver(() => {
+        if (!activePanel.hidden) return;
+        observer.disconnect();
+        showWhenAvailable();
+      });
+      observer.observe(activePanel, { attributes: true, attributeFilter: ['hidden'] });
+      return;
+    }
     if (signupAfterGame === 'requested') accountForm();
     else accountChoice();
-  }, 700);
+  }
+  setTimeout(showWhenAvailable, 700);
 }
 hubSession.then(offerGameSignup);
 window.addEventListener('arcade:sessionchange', () => offerGameSignup(window.ArcadeApi?.getUser()));
