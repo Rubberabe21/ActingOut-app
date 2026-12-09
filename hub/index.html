@@ -23,7 +23,7 @@
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
 
-<link rel="stylesheet" href="hub.css?v=20261209j">
+<link rel="stylesheet" href="hub.css?v=20261209k">
 <link rel="stylesheet" href="hub-flow.css?v=20261209c">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 </head>
@@ -295,6 +295,15 @@ const gamesButton = document.getElementById('header-games-btn');
 const introModal = document.getElementById('intro-story-modal');
 const storyNext = document.getElementById('story-next-btn');
 const hubControls = document.getElementById('top-header-bar');
+const studioSurface = document.getElementById('game-container');
+const STUDIO_WIDTH = 360;
+const STUDIO_HEIGHT = 740;
+const STUDIO_FLOOR_Y = 589;
+
+function studioLogicalWidth({ width, height }) {
+  // Keep the world height fixed and let the camera see more or less of the room.
+  return width && height ? Math.round(width * STUDIO_HEIGHT / height) : STUDIO_WIDTH;
+}
 
 if (window.visualViewport) {
   const updateStudioViewport = () => {
@@ -616,8 +625,7 @@ return video;
 }
 
 buildWorld() {
-const vWidth = 360;
-const vHeight = 740;
+const vHeight = STUDIO_HEIGHT;
 
 if (this.game.renderer.pipelines && !this.game.renderer.pipelines.has('GreenKey')) {
 this.game.renderer.pipelines.add('GreenKey', new GreenKeyPipeline(this.game));
@@ -632,7 +640,7 @@ this.add.image(-worldWidth, 0, 'background').setOrigin(0, 0).setScale(bgScale).s
 this.add.image(worldWidth, 0, 'background').setOrigin(0, 0).setScale(bgScale).setDepth(0);
 this.physics.world.setBounds(0, 0, worldWidth, vHeight);
 
-const floorY = 589;
+const floorY = STUDIO_FLOOR_Y;
 const gabriY = 581;
 const npcY = 587;
 const cabY = 566;
@@ -756,7 +764,7 @@ right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT, false)
 this.keyEnter = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER, false);
 this.keyEsc = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC, false);
 
-this.setupTouchControls(vWidth, vHeight);
+this.setupTouchControls();
 
 // ATTENDE 600ms PER COMPLETARE IL RENDER DEI FRAME VIDEO E POI NASCONDE IL LOADER
 this.time.delayedCall(600, () => {
@@ -1024,8 +1032,10 @@ try {
 showAdviceSheet(prediction) {
 this.isAdviceOpen = true;
 
-this.adviceOverlay = this.add.container(180, 330).setScrollFactor(0).setDepth(400);
-const shade = this.add.rectangle(0, 0, 360, 740, 0x030108, 0.82);
+const width = this.scale.gameSize.width;
+this.adviceShade = this.add.rectangle(width / 2, STUDIO_HEIGHT / 2, width, STUDIO_HEIGHT, 0x030108, 0.82)
+  .setScrollFactor(0).setDepth(399);
+this.adviceOverlay = this.add.container(width / 2, 330).setScrollFactor(0).setDepth(400);
 const paperShadow = this.add.rectangle(4, 5, 306, 386, 0x000000, 0.45);
 const paper = this.add.rectangle(0, 0, 306, 386, 0xfff9df, 1).setStrokeStyle(4, 0xff0055, 1);
 const perforation = this.add.text(0, -170, '- - - - - - - - - - - - - -', {
@@ -1051,8 +1061,7 @@ const closeText = this.add.text(0, 157, 'CONSERVA IL CONSIGLIO', {
 const saveTouchZone = this.add.rectangle(0, 157, 276, 66, 0xffffff, 0.001)
   .setInteractive({ useHandCursor: true });
 
-this.adviceOverlay.add([shade, paperShadow, paper, perforation, title, divider, label, copy, closeBg, closeText, saveTouchZone]);
-shade.setPosition(0, 40);
+this.adviceOverlay.add([paperShadow, paper, perforation, title, divider, label, copy, closeBg, closeText, saveTouchZone]);
 let adviceConfirming = false;
 const confirmAdvice = (_pointer, _localX, _localY, event) => {
   if (adviceConfirming) return;
@@ -1083,15 +1092,20 @@ saveTouchZone.on('pointerout', () => {
   closeBg.setFillStyle(0x17111f, 1);
   closeText.setText('CONSERVA IL CONSIGLIO');
 });
-this.adviceOverlay.setScale(0.12).setAlpha(0).setY(520);
+const sheetScale = Math.min(1, width / 328);
+const overlay = this.adviceOverlay;
+overlay.setScale(0.12 * sheetScale).setAlpha(0).setY(520);
 this.tweens.add({
-  targets: this.adviceOverlay,
+  targets: overlay,
   y: 330,
-  scaleX: 1,
-  scaleY: 1,
+  scaleX: sheetScale,
+  scaleY: sheetScale,
   alpha: 1,
   duration: 430,
-  ease: 'Back.easeOut'
+  ease: 'Back.easeOut',
+  onComplete: () => {
+    if (this.adviceOverlay === overlay) overlay.setScale(Math.min(1, this.scale.gameSize.width / 328));
+  }
 });
 }
 
@@ -1104,6 +1118,8 @@ if (this.advicePointerHandler) {
 }
 const overlay = this.adviceOverlay;
 this.adviceOverlay = null;
+this.adviceShade.destroy();
+this.adviceShade = null;
 this.tweens.add({
   targets: overlay,
   y: 500,
@@ -1116,23 +1132,17 @@ this.tweens.add({
 });
 }
 
-setupTouchControls(width, height) {
+setupTouchControls() {
   this.isMovingLeft = false;
   this.isMovingRight = false;
 
-  const deckTop = height - 125;
-  const deckHeight = 88;
-  const buttonY = deckTop + deckHeight / 2;
+  const deckHalfHeight = 44;
+  const hitPadding = 35;
+  const positionX = [55, 125, 299];
   const deck = this.add.graphics().setScrollFactor(0).setDepth(100);
-  deck.fillStyle(0x000e19, 0.55);
-  deck.fillRoundedRect(12, deckTop + 4, width - 24, deckHeight, 16);
-  deck.fillStyle(0x081c2c, 0.94);
-  deck.fillRoundedRect(12, deckTop, width - 24, deckHeight, 16);
-  deck.lineStyle(1, 0x496475, 1);
-  deck.strokeRoundedRect(12, deckTop, width - 24, deckHeight, 16);
 
-  const createDirectionButton = (x, direction, onPress) => {
-    const key = this.add.container(x, buttonY).setScrollFactor(0).setDepth(102);
+  const createDirectionButton = (direction, onPress) => {
+    const key = this.add.container().setScrollFactor(0).setDepth(102);
     const face = this.add.graphics();
 
     const drawKey = pressed => {
@@ -1167,10 +1177,10 @@ setupTouchControls(width, height) {
     return key;
   };
 
-  const left = createDirectionButton(55, -1, pressed => { this.isMovingLeft = pressed; });
-  const right = createDirectionButton(125, 1, pressed => { this.isMovingRight = pressed; });
+  const left = createDirectionButton(-1, pressed => { this.isMovingLeft = pressed; });
+  const right = createDirectionButton(1, pressed => { this.isMovingRight = pressed; });
 
-  const action = this.add.container(width - 61, buttonY).setScrollFactor(0).setDepth(102);
+  const action = this.add.container().setScrollFactor(0).setDepth(102);
   this.actionAura = this.add.graphics().setVisible(false);
   this.actionAura.lineStyle(1.5, 0xf4a1a0, 0.9);
   this.actionAura.strokeCircle(0, 1, 35);
@@ -1203,40 +1213,66 @@ setupTouchControls(width, height) {
   action.on('pointerout', () => drawAction(false));
 
   const wrapper = document.getElementById('game-wrapper');
-  const surface = document.getElementById('game-container');
   const controls = [left, right, action];
+  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const layoutControls = () => {
-    const frame = wrapper.getBoundingClientRect();
-    if (!frame.height) return;
+    const frame = studioSurface.getBoundingClientRect();
+    if (!frame.width || !frame.height) return;
+    const width = studioLogicalWidth(frame);
+    if (this.scale.gameSize.width !== width) this.scale.setGameSize(width, STUDIO_HEIGHT);
 
     const safeBottom = parseFloat(getComputedStyle(wrapper).getPropertyValue('--studio-safe-bottom')) || 0;
-    const centerAtHeight = pixels => Math.floor(Math.min(
-      height - 54,
-      height - (safeBottom + 6) * height / pixels - 35
-    ));
     const viewport = window.visualViewport;
-    const viewportBottom = viewport?.scale === 1 ? viewport.offsetTop + viewport.height : frame.bottom;
-    const visibleHeight = Math.max(1, Math.min(frame.height, viewportBottom - frame.top));
-    const offsetHeight = frame.height - visibleHeight;
-    let sceneHeight = frame.height;
-
-    if (offsetHeight > 1 && !document.activeElement?.matches('input, textarea, [contenteditable]')) {
-      // A Home Screen web app may report a shorter visual viewport while still laying out the lower edge.
-      const probeY = frame.top + (centerAtHeight(frame.height) + 34) * frame.height / height;
-      const reachesControls = navigator.standalone === true && viewport?.offsetTop === 0 && document.elementsFromPoint
-        && controls.every(({ x }) => document.elementsFromPoint(frame.left + x * frame.width / width, probeY)
-          .some(element => wrapper.contains(element)));
-      if (!reachesControls) sceneHeight = visibleHeight;
+    const pixelsToWorld = STUDIO_HEIGHT / frame.height;
+    const safeEdge = frame.bottom - safeBottom;
+    const editing = document.activeElement?.matches('input, textarea, [contenteditable]');
+    let visibleBottom = frame.bottom;
+    if (viewport?.scale === 1 && !editing) {
+      visibleBottom = Math.min(frame.bottom, viewport.offsetTop + viewport.height);
+      // Some installed iPhone apps underreport this edge while touches still work.
+      if (standalone && viewport.offsetTop === 0 && safeEdge - 6 > visibleBottom
+        && document.elementsFromPoint?.(frame.left + frame.width / 2, safeEdge - 6).includes(studioSurface)) {
+        visibleBottom = frame.bottom;
+      }
     }
 
-    const surfaceHeight = sceneHeight < frame.height ? `${sceneHeight}px` : '';
-    if (surface.style.height !== surfaceHeight) {
-      surface.style.height = surfaceHeight;
-      this.scale.updateBounds();
+    // Keep the stage full height. A genuinely shorter touch area only moves the deck.
+    const visualLimit = (visibleBottom - frame.top) * pixelsToWorld;
+    const touchLimit = (Math.min(safeEdge, visibleBottom) - frame.top - 6) * pixelsToWorld;
+    const deckMinY = STUDIO_FLOOR_Y + 8;
+    const deckScale = Phaser.Math.Clamp(Math.min(
+      width / STUDIO_WIDTH,
+      (visualLimit - deckMinY) / (deckHalfHeight * 2 + 4),
+      (touchLimit - deckMinY) / (deckHalfHeight + hitPadding)
+    ), 0.5, 1);
+    const centerY = Math.floor(Math.min(
+      STUDIO_HEIGHT - 54,
+      visualLimit - (deckHalfHeight + 4) * deckScale,
+      touchLimit - hitPadding * deckScale
+    ));
+    const deckInset = 12 * deckScale;
+    const deckWidth = width - 2 * deckInset;
+    const deckHeight = 2 * deckHalfHeight * deckScale;
+    const radius = 16 * deckScale;
+
+    deck.setY(centerY - deckHeight / 2);
+    deck.clear();
+    deck.fillStyle(0x000e19, 0.55);
+    deck.fillRoundedRect(deckInset, 4 * deckScale, deckWidth, deckHeight, radius);
+    deck.fillStyle(0x081c2c, 0.94);
+    deck.fillRoundedRect(deckInset, 0, deckWidth, deckHeight, radius);
+    deck.lineStyle(1, 0x496475, 1);
+    deck.strokeRoundedRect(deckInset, 0, deckWidth, deckHeight, radius);
+    const buttonX = [positionX[0] * deckScale, positionX[1] * deckScale, width - (STUDIO_WIDTH - positionX[2]) * deckScale];
+    controls.forEach((control, index) => {
+      control.setPosition(buttonX[index], centerY).setScale(deckScale);
+    });
+
+    if (this.adviceOverlay) {
+      this.adviceShade.setX(width / 2).setDisplaySize(width, STUDIO_HEIGHT);
+      this.adviceOverlay.setX(width / 2);
+      if (!this.tweens.isTweening(this.adviceOverlay)) this.adviceOverlay.setScale(Math.min(1, width / 328));
     }
-    const y = centerAtHeight(sceneHeight);
-    deck.setY(y - buttonY);
-    controls.forEach(control => control.setY(y));
   };
   layoutControls();
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(layoutControls) : null;
@@ -1245,7 +1281,6 @@ setupTouchControls(width, height) {
   window.visualViewport?.addEventListener('resize', layoutControls);
   const releaseControls = () => {
     observer?.disconnect();
-    surface.style.removeProperty('height');
     window.removeEventListener('resize', layoutControls);
     window.visualViewport?.removeEventListener('resize', layoutControls);
     this.events.off(Phaser.Scenes.Events.SHUTDOWN, releaseControls);
@@ -1460,8 +1495,8 @@ backgroundColor: '#000000',
 scale: {
 mode: Phaser.Scale.EXACT_FIT,
 autoCenter: Phaser.Scale.CENTER_BOTH,
-width: 360,
-height: 740
+width: studioLogicalWidth(studioSurface.getBoundingClientRect()),
+height: STUDIO_HEIGHT
 },
 physics: {
 default: 'arcade',
