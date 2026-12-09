@@ -955,13 +955,7 @@ opacity: 0.5;
 }
 
 @media (display-mode: standalone) {
-  html.arcade-artwork {
-    background-color: var(--studio-floor);
-    background-image: url("../assets/hub/background.png");
-    background-position: center bottom;
-    background-repeat: repeat-x;
-    background-size: auto var(--studio-height);
-  }
+  html.arcade-artwork { background-color: var(--studio-floor); }
 
   body {
     min-height: max(100%, var(--studio-visual-height, 0px));
@@ -973,4 +967,13 @@ opacity: 0.5;
     mask-image: linear-gradient(black calc(100% - 14px), transparent);
   }
   #studio-masthead { inset-block-start: calc(env(safe-area-inset-top, 0px) + 16px); }
+}
+
+@media (display-mode: standalone) and (orientation: portrait) {
+  html.arcade-artwork {
+    background-image: url("../assets/hub/background.png");
+    background-position: center bottom;
+    background-repeat: repeat-x;
+    background-size: auto var(--studio-height);
+  }
 }
