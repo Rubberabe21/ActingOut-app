@@ -72,7 +72,8 @@ const ArcadeApi = (() => {
   function setUser(nextUser, { fromSession = false } = {}) {
     const previous = user;
     user = nextUser;
-    if (!fromSession && (previous?.id !== user?.id || previous?.account !== user?.account)) {
+    const changed = previous?.id !== user?.id || previous?.account !== user?.account || previous?.character !== user?.character;
+    if (!fromSession && changed) {
       sessionVersion++;
       refreshRequired = false;
     }
@@ -80,7 +81,7 @@ const ArcadeApi = (() => {
       if (user) localStorage.setItem(identityKey, JSON.stringify({ id: user.id, account: user.account }));
       else localStorage.removeItem(identityKey);
     } catch { /* Session cookies still work when local storage is unavailable. */ }
-    if (previous?.id !== user?.id || previous?.account !== user?.account || previous?.character !== user?.character) {
+    if (changed) {
       window.dispatchEvent(new CustomEvent('arcade:sessionchange', { detail: { user } }));
     } else if (previous?.stats !== user?.stats) {
       window.dispatchEvent(new Event('arcade:statschange'));

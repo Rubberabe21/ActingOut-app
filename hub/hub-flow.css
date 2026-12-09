@@ -373,6 +373,13 @@
   object-position: left top;
 }
 
+.flow-char-preview canvas {
+  height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
 .flow-char-preview.square-frame {
   position: relative;
   aspect-ratio: 1 / 1.17;
@@ -711,12 +718,16 @@
 
 .leaderboard-box .tab-selector {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1.35fr)) repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
+}
+
+.leaderboard-box .tab-selector[data-endless] {
+  grid-template-columns: repeat(2, minmax(0, 1.35fr)) repeat(3, minmax(0, 1fr));
 }
 
 .leaderboard-box .tab-btn {
@@ -726,9 +737,10 @@
 }
 
 @media (max-width: 440px) {
-  .leaderboard-box .tab-selector { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .leaderboard-box .tab-btn { grid-column: span 2; }
-  .leaderboard-box .tab-btn:nth-child(-n + 2) { grid-column: span 3; }
+  .leaderboard-box .tab-selector { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .leaderboard-box .tab-selector[data-endless] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .leaderboard-box .tab-selector[data-endless] .tab-btn { grid-column: span 2; }
+  .leaderboard-box .tab-selector[data-endless] .tab-btn:nth-child(-n + 2) { grid-column: span 3; }
 }
 
 .leaderboard-box .leaderboard-list {

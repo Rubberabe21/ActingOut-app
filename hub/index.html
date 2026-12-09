@@ -16,16 +16,19 @@
 <meta name="theme-color" content="#ddb0a3" media="(pointer: coarse), (max-width: 699px)">
 <link rel="manifest" href="../manifest.json?v=20261209c">
 
-<script src="../shared/js/arcade-api.js?v=20261207"></script>
+<script src="../shared/js/arcade-api.js?v=20261209n"></script>
 <script src="../shared/js/score-manager.js?v=20261207"></script>
 
 <!-- Gestione Audio Centralizzata (Web Audio API) -->
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
+<script src="avatar-art.js?v=20261209n"></script>
+<script src="avatar-editor.js?v=20261209n" defer></script>
 
 <link rel="stylesheet" href="hub.css?v=20261209m">
-<link rel="stylesheet" href="hub-flow.css?v=20261209m">
+<link rel="stylesheet" href="hub-flow.css?v=20261209n">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
+<link rel="stylesheet" href="avatar-editor.css?v=20261209n">
 </head>
 
 <body>
@@ -192,9 +195,9 @@ LOGOUT / CAMBIA UTENTE
 
 <div class="tab-selector">
 <button class="tab-btn active" id="tab-feedbackInvaders" onclick="switchLBTab('feedbackInvaders')">
-INVADERS · STORIA
+INVADERS
 </button>
-<button class="tab-btn" id="tab-feedbackInvadersEndless" onclick="switchLBTab('feedbackInvadersEndless')">
+<button class="tab-btn" id="tab-feedbackInvadersEndless" onclick="switchLBTab('feedbackInvadersEndless')" hidden>
 INVADERS · INFINITA
 </button>
 <button class="tab-btn" id="tab-cyberRun" onclick="switchLBTab('cyberRun')">
@@ -287,7 +290,7 @@ const STUDIO_NAMES = {
   'giulia.png': 'Giulia', 'laura.png': 'Laura', 'guido.png': 'Guido',
   'iris.png': 'Iris', 'tosatto.png': 'Cristina', 'rache.png': 'Rachele'
 };
-const requestedCharacter = new URLSearchParams(location.hash.slice(1)).get('personaggio');
+let requestedCharacter = new URLSearchParams(location.hash.slice(1)).get('personaggio');
 let game;
 let studioState = 'loading';
 let studioAttempt = 0;
@@ -295,9 +298,23 @@ let studioWatchdog;
 let studioIdentity;
 
 function preferredStudioCharacter(user = window.ArcadeApi?.getUser()) {
-  const guestCharacter = requestedCharacter || studioPrefs.get('arcade_hub_character');
-  const preference = user?.account ? user.character : guestCharacter || user?.character;
-  return Object.hasOwn(STUDIO_NAMES, preference) ? preference : 'tommi.png';
+  const preference = user?.account ? user.character :
+    requestedCharacter || user?.character || studioPrefs.get('arcade_hub_character');
+  return isStudioCharacter(preference) ? preference : 'tommi.png';
+}
+
+function isStudioCharacter(value) {
+  return Object.hasOwn(STUDIO_NAMES, value) || Boolean(window.StudioAvatarArt?.decode(value));
+}
+
+function clearRequestedCharacter() {
+  if (!requestedCharacter) return;
+  requestedCharacter = null;
+  const url = new URL(location.href);
+  const hash = new URLSearchParams(url.hash.slice(1));
+  hash.delete('personaggio');
+  url.hash = hash.toString();
+  history.replaceState(history.state, '', url);
 }
 
 const quickGames = document.getElementById('quick-games-modal');
@@ -598,13 +615,23 @@ const squarePlayerScales = {
   'tobi.png': 0.325
 };
 const squarePlayerScale = squarePlayerScales[selectedSkin];
-this.playerName = STUDIO_NAMES[selectedSkin];
+const appearance = window.StudioAvatarArt?.decode(selectedSkin);
+const playerUser = window.ArcadeApi?.getUser();
+this.playerName = STUDIO_NAMES[selectedSkin] || (playerUser?.account ? playerUser.username : 'Pixel');
 studioPrefs.set('arcade_hub_character_name', this.playerName);
 
-this.playerSpriteScale = squarePlayerScale ?? 0.18;
-this.load.spritesheet('player', '../assets/hub/player/' + selectedSkin, squarePlayerScale !== undefined
-  ? { frameWidth: 512, frameHeight: 512 }
-  : { frameWidth: 755, frameHeight: 1120 });
+if (appearance) {
+  const art = window.StudioAvatarArt;
+  this.playerSpriteScale = 1.8;
+  this.textures.addSpriteSheet('player', art.createSheet(appearance), {
+    frameWidth: art.width, frameHeight: art.height
+  }).setFilter(Phaser.Textures.FilterMode.NEAREST);
+} else {
+  this.playerSpriteScale = squarePlayerScale ?? 0.18;
+  this.load.spritesheet('player', '../assets/hub/player/' + selectedSkin, squarePlayerScale !== undefined
+    ? { frameWidth: 512, frameHeight: 512 }
+    : { frameWidth: 755, frameHeight: 1120 });
+}
 
 let g = this.make.graphics({ x: 0, y: 0, add: false });
 g.fillStyle(0xffffff, 0);
@@ -773,6 +800,7 @@ this.setupTouchControls(vWidth, vHeight);
 // ATTENDE 600ms PER COMPLETARE IL RENDER DEI FRAME VIDEO E POI NASCONDE IL LOADER
 this.time.delayedCall(600, () => {
   if (attempt !== studioAttempt || studioState !== 'loading') return;
+  if (this.selectedSkin !== preferredStudioCharacter()) { void startStudio(); return; }
   clearTimeout(studioWatchdog);
   studioState = 'ready';
   studioPrefs.set('arcade_hub_character', this.selectedSkin);
@@ -1529,13 +1557,18 @@ function failStudio(attempt, error) {
 
 async function rememberGuestSelection() {
   const user = window.ArcadeApi?.getUser();
-  if (!user?.guest || !Object.hasOwn(STUDIO_NAMES, requestedCharacter) || user.character === requestedCharacter) return;
+  const selection = requestedCharacter;
+  if (!user?.guest || !isStudioCharacter(selection)) return;
+  if (user.character === selection) { clearRequestedCharacter(); return; }
   try {
     const { user: updated } = await ArcadeApi.request('update-account', {
-      character: requestedCharacter, expectedUserId: user.id
+      character: selection, expectedUserId: user.id
     });
     const current = ArcadeApi.getUser();
-    if (current?.guest && current.id === updated.id) ArcadeApi.setUser(updated);
+    if (current?.guest && current.id === updated.id && requestedCharacter === selection) {
+      clearRequestedCharacter();
+      ArcadeApi.setUser(updated);
+    }
   } catch (error) {
     console.warn('Personaggio ospite disponibile per questa visita:', error.message);
   }
@@ -1701,7 +1734,29 @@ document.getElementById('leaderboard-modal').style.display = 'flex';
 switchLBTab(gameKey || currentLBGameKey);
 }
 
+function updateLeaderboardTabs() {
+const user = window.ArcadeApi?.getUser();
+const scores = window.ArcadeScoreManager;
+const stats = scores?.normalizeStats(user?.stats) || user?.stats;
+const unlocked = Boolean(user && (stats?.feedbackInvadersStoryCompleted || Number(stats?.feedbackInvadersEndless) > 0 ||
+  scores?.hasPendingStoryCompletion(user.id)));
+const storyTab = document.getElementById('tab-feedbackInvaders');
+const endlessTab = document.getElementById('tab-feedbackInvadersEndless');
+storyTab.textContent = unlocked ? 'INVADERS · STORIA' : 'INVADERS';
+endlessTab.hidden = !unlocked;
+storyTab.parentElement.toggleAttribute('data-endless', unlocked);
+return unlocked;
+}
+
+window.addEventListener('arcade:statschange', () => {
+if (document.getElementById('leaderboard-modal').style.display !== 'flex') return;
+if (!updateLeaderboardTabs() && currentLBGameKey === 'feedbackInvadersEndless') {
+  switchLBTab('feedbackInvaders');
+}
+});
+
 async function switchLBTab(gameKey) {
+if (!updateLeaderboardTabs() && gameKey === 'feedbackInvadersEndless') gameKey = 'feedbackInvaders';
 currentLBGameKey = gameKey;
 leaderboardRequest?.abort();
 const request = new AbortController();
@@ -1776,6 +1831,6 @@ try {
 void startStudio();
 </script>
 
-<script src="hub-flow.js?v=20261207"></script>
+<script src="hub-flow.js?v=20261209n"></script>
 </body>
 </html>

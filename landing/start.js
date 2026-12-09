@@ -11,6 +11,7 @@ const poseFiles = {
   'tobi.png': 'tobi_frontale.png'
 };
 let pos = 0;
+let choices = chars;
 let promptEvent;
 
 function landingStorage(area, method, ...values) {
@@ -47,22 +48,27 @@ function renderLanding() {
 }
 
 function drawCharacter() {
-  const character = chars[pos];
+  const character = choices[pos];
   const pose = poseFiles[character.file];
   const image = $('char-img');
+  const canvas = $('char-custom');
+  const appearance = window.StudioAvatarArt?.decode(character.file);
+  image.hidden = Boolean(appearance);
+  canvas.hidden = !appearance;
   image.classList.remove('pose-animated');
-  image.src = pose ? 'assets/hub/pose/' + pose : 'assets/hub/player/' + character.file;
+  if (appearance) StudioAvatarArt.drawFrame(canvas, appearance);
+  else image.src = pose ? 'assets/hub/pose/' + pose : 'assets/hub/player/' + character.file;
   image.alt = character.name;
   image.closest('.crop').classList.toggle('square-frame', Boolean(pose));
   void image.offsetWidth;
   if (pose) image.classList.add('pose-animated');
   $('char-name').textContent = character.name;
   $('char-role').textContent = character.role;
-  $('dots').innerHTML = chars.map((_, i) => '<i class="' + (i === pos ? 'on' : '') + '"></i>').join('');
+  $('dots').innerHTML = choices.map((_, i) => '<i class="' + (i === pos ? 'on' : '') + '"></i>').join('');
 }
 
 function moveCharacter(direction) {
-  pos = (pos + direction + chars.length) % chars.length;
+  pos = (pos + direction + choices.length) % choices.length;
   drawCharacter();
 }
 
@@ -76,8 +82,15 @@ $('explore').onclick = async () => {
   if (account()) {
     enterHub();
   } else {
-    const saved = landingStorage('localStorage', 'getItem', 'arcade_hub_character');
-    pos = Math.max(0, chars.findIndex(character => character.file === saved));
+    const user = window.ArcadeApi?.getUser();
+    const saved = user?.character || landingStorage('localStorage', 'getItem', 'arcade_hub_character');
+    const custom = user?.customCharacter || saved;
+    choices = window.StudioAvatarArt?.decode(custom)
+      ? [...chars, { name: 'Il tuo personaggio', file: custom, role: 'Creato da te' }]
+      : chars;
+    pos = Math.max(0, choices.findIndex(character => character.file === saved));
+    $('create-character').hidden = !(window.StudioAvatarEditor && window.StudioAvatarArt);
+    $('create-character').textContent = choices.length > chars.length ? 'Modifica il tuo personaggio' : 'Crea il tuo personaggio';
     drawCharacter();
     scene('characters', 'choose');
   }
@@ -85,9 +98,8 @@ $('explore').onclick = async () => {
 $('prev').onclick = () => moveCharacter(-1);
 $('next').onclick = () => moveCharacter(1);
 $('back').onclick = () => scene('landing', 'explore');
-$('choose').onclick = () => {
-  const character = chars[pos];
-  const stored = landingStorage('localStorage', 'setItem', 'arcade_hub_character', character.file);
+function enterWithCharacter(character) {
+  landingStorage('localStorage', 'setItem', 'arcade_hub_character', character.file);
   landingStorage('localStorage', 'setItem', 'arcade_hub_character_name', character.name);
   if (!account()) {
     landingStorage('localStorage', 'removeItem', 'arcade_player_x');
@@ -96,7 +108,25 @@ $('choose').onclick = () => {
     landingStorage('sessionStorage', 'removeItem', 'arcade_signup_after_game');
     landingStorage('localStorage', 'removeItem', 'arcade_game_pending');
   }
-  enterHub(!account() && stored === null ? character.file : undefined);
+  enterHub(!account() ? character.file : undefined);
+}
+$('choose').onclick = () => enterWithCharacter(choices[pos]);
+$('create-character').onclick = () => {
+  const user = window.ArcadeApi?.getUser();
+  const custom = choices[chars.length];
+  StudioAvatarEditor.open({
+    appearance: StudioAvatarArt.decode(custom?.file),
+    onSave: async appearance => {
+      if (!window.ArcadeApi) throw new Error('Connessione non disponibile. Riprova per salvare il personaggio.');
+      const actor = await ArcadeApi.getSession();
+      if (!actor || (user && actor.id !== user.id)) throw new Error('È cambiato il giocatore. Riapri la scelta del personaggio.');
+      const file = StudioAvatarArt.encode(appearance);
+      const result = await ArcadeApi.request('update-account', { character: file, expectedUserId: actor.id });
+      if (ArcadeApi.getUser()?.id !== actor.id) throw new Error('È cambiato il giocatore.');
+      ArcadeApi.setUser(result.user);
+      enterWithCharacter({file, name: 'Il tuo personaggio'});
+    }
+  });
 };
 let startX = null;
 $('characters').addEventListener('pointerdown', event => { startX = event.clientX; });

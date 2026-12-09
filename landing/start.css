@@ -18,6 +18,10 @@
 #actions { width: min(86vw, 340px); margin-bottom: auto; }
 #actions .primary, #actions .secondary { min-height: 48px; }
 .carousel article { min-width: 0; }
+.crop canvas { height: 100%; max-width: 100%; object-fit: contain; image-rendering: pixelated; }
+#create-character { flex-shrink: 0; margin-top: 8px; }
+#characters.active { justify-content: safe center; }
+#characters > * { flex-shrink: 0; }
 .close { width: 44px; height: 44px; }
 .text-action { background: #090919; color: #00f3ff; border: 1px solid #7899aa; border-radius: 9px; min-height: 44px; padding: 6px 12px; cursor: pointer; }
 .overlay .modal { max-height: calc(100svh - 44px); overflow: auto; }

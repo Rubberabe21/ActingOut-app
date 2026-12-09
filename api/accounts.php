@@ -13,6 +13,7 @@ const CHARACTERS = [
 function publicUser(array $user): array
 {
     $account = $user['email'] !== null;
+    [$character, $customCharacter] = studioWardrobe($user['character']);
     return [
         'id' => $user['id'],
         'username' => $user['username'],
@@ -23,7 +24,8 @@ function publicUser(array $user): array
         'account' => $account,
         'guest' => !$account,
         'avatar' => $user['avatar'] ?: DEFAULT_AVATAR,
-        'character' => $user['character'],
+        'character' => $character,
+        'customCharacter' => $customCharacter,
         'activity' => $user['activity'],
         'role' => $user['role'],
         'stats' => publicStats($user),
@@ -171,12 +173,24 @@ function avatarInput(mixed $value): string
     return $value;
 }
 
-function characterInput(mixed $value): string
+// Existing rows contain a filename. A preset can also keep the player's saved
+// custom design ("iris.png|v1-0000000"), within the existing VARCHAR(24).
+function studioWardrobe(string $stored): array
 {
+    [$active, $saved] = array_pad(explode('|', $stored, 2), 2, null);
+    return [$active, str_starts_with($active, 'v1-') ? $active : $saved];
+}
+
+function characterInput(mixed $value, string $previous): string
+{
+    if (is_string($value) && preg_match('/\Av1-[0-9a-f]{3}[0-7][0-9]{2}[0-9a-f]\z/', $value)) {
+        return $value;
+    }
     if (!in_array($value, CHARACTERS, true)) {
         invalidInput('Personaggio non valido.');
     }
-    return $value;
+    [, $saved] = studioWardrobe($previous);
+    return $saved === null ? $value : $value . '|' . $saved;
 }
 
 function personalDetails(array $body, array $user = []): array
@@ -219,7 +233,9 @@ function registerAccount(PDO $db, ?array $session, array $body): array
                 throw new ApiError(409, 'ACCOUNT_ACTIVE', 'Esci dal tuo account prima di registrarne un altro.');
             }
             $avatar = avatarInput($body['avatar'] ?? ($user['avatar'] ?: DEFAULT_AVATAR));
-            $character = characterInput($body['character'] ?? $user['character']);
+            $character = array_key_exists('character', $body)
+                ? characterInput($body['character'], $user['character'])
+                : $user['character'];
             query($db, 'UPDATE arcade_users
                         SET username = ?, email = ?, first_name = ?, last_name = ?,
                             is_anonymous = ?, avatar = ?, `character` = ?
@@ -254,6 +270,12 @@ function logIn(PDO $db, ?array $session, array $body): array
                 if ($guest && $guest['email'] === null
                     && query($db, 'SELECT 1 FROM arcade_sessions WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP() FOR UPDATE',
                         [$session['hash']])->fetchColumn()) {
+                    [$accountCharacter, $accountCustom] = studioWardrobe($user['character']);
+                    [, $guestCustom] = studioWardrobe($guest['character']);
+                    if ($accountCustom === null && $guestCustom !== null) {
+                        $wardrobe = $guest['character'] === $guestCustom ? $guestCustom : characterInput($accountCharacter, $guestCustom);
+                        query($db, 'UPDATE arcade_users SET `character` = ? WHERE id = ?', [$wardrobe, $user['id']]);
+                    }
                     mergeGuestProgress($db, $user['id'], $guest['id']);
                     $mergedGuestId = $guest['id'];
                     $user = lockUser($db, $user['id']);
@@ -282,7 +304,7 @@ function updateAccount(PDO $db, ?array $session, array $body): array
             $user = lockSessionUser($db, $session, $body);
             $changes = [];
             if (array_key_exists('character', $body)) {
-                $changes['character'] = characterInput($body['character']);
+                $changes['character'] = characterInput($body['character'], $user['character']);
             }
             if ($user['email'] === null) {
                 if (array_diff(array_keys($body), ['character', 'expectedUserId'])) {
