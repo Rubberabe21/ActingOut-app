@@ -13,7 +13,7 @@
 .landing-status-band {
   position: fixed;
   inset: 0 0 auto;
-  z-index: 1001;
+  z-index: -1;
   height: env(safe-area-inset-top, 0px);
   background-color: var(--arcade-edge-color);
   pointer-events: none;
@@ -54,7 +54,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid #fff600; outline-
     /* Reveal the artwork above its baked-in dark margins on narrow screens. */
     --artwork-fade: max(0px, calc(32px - env(safe-area-inset-top, 0px)));
     background-image:
-      linear-gradient(var(--arcade-edge-color), transparent var(--artwork-fade)),
+      linear-gradient(#08090c, transparent var(--artwork-fade)),
       linear-gradient(#0004, #000b),
       url("../assets/hub/sfondostart.png");
     background-size: 100% 100%, 100% 100%, auto max(137%, 201vw);

@@ -13,9 +13,11 @@ const poseFiles = {
 let pos = 0;
 let promptEvent;
 
+const landingStatusBand = document.querySelector('.landing-status-band');
 function updateLandingEdge() {
-  const surface = document.querySelector('.overlay:not([hidden]) .modal') || document.querySelector('.screen.active');
-  const color = getComputedStyle(surface).backgroundColor;
+  const surface = document.querySelector('.overlay:not([hidden])') || document.querySelector('.screen.active');
+  const color = getComputedStyle(surface.querySelector('.modal') || surface).backgroundColor;
+  if (landingStatusBand.parentElement !== surface) surface.prepend(landingStatusBand);
   document.documentElement.style.setProperty('--arcade-edge-color', color);
   document.querySelector('meta[name="theme-color"]').content = color;
 }

@@ -56,14 +56,13 @@ overscroll-behavior: none;
   position: fixed;
   inset: 0 0 auto;
   height: 0;
-  z-index: 100;
+  z-index: -1;
   background-color: var(--arcade-edge-color);
   pointer-events: none;
 }
 
 :root[data-studio-panel] .studio-status-band {
   height: var(--studio-safe-top);
-  z-index: 3001;
 }
 
 @supports (-webkit-touch-callout: none) {
@@ -82,6 +81,7 @@ overscroll-behavior: none;
 
 #game-wrapper {
 --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
+isolation: isolate;
 position: fixed;
 top: 0;
 left: 0;
