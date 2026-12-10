@@ -23,8 +23,8 @@
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
 
-<link rel="stylesheet" href="hub.css?v=20261209u">
-<link rel="stylesheet" href="hub-flow.css?v=20261209t">
+<link rel="stylesheet" href="hub.css?v=20261210">
+<link rel="stylesheet" href="hub-flow.css?v=20261210">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 </head>
 
@@ -69,10 +69,12 @@
 <img id="studio-logo" src="../assets/hub/logo.png" alt="Acting Arcade" width="1536" height="1024" draggable="false">
 </div>
 
-<!-- POP-UP RACCONTO STORIA INIZIALE STILE NUVOLETTA (NO EMOJI) -->
-<div id="intro-story-modal" class="auth-overlay" style="display: none; background: rgba(0, 0, 0, 0.85);">
+<div id="intro-story-modal" class="auth-overlay" style="display: none;">
 <div class="auth-box story-box" role="dialog" aria-modal="true" aria-labelledby="story-title">
-<div class="story-title" id="story-title">ACTING ARCADE</div>
+<div class="studio-panel-heading">
+  <h2 class="story-title" id="story-title">ACTING ARCADE</h2>
+  <button id="story-close-btn" class="studio-panel-close" type="button" aria-label="Chiudi introduzione">×</button>
+</div>
 <div class="story-content-card">
 <div id="story-text-container" class="story-text-body" aria-live="polite" aria-atomic="true"></div>
 </div>
@@ -95,21 +97,29 @@
 </div>
 </div>
 
-<!-- PROFILO GIOCATORE CON LIBRERIA GIOCHI E MODIFICA -->
 <div id="profile-modal" class="auth-overlay" style="display: none;">
-<div class="auth-box" role="dialog" aria-modal="true" aria-label="Profilo giocatore">
+<div class="auth-box player-pass" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+<div class="studio-panel-heading">
+  <h2 id="profile-title">Profilo giocatore</h2>
+  <button id="profile-close-btn" class="studio-panel-close" type="button" aria-label="Torna al gioco">×</button>
+</div>
 
-<div class="profile-card-header">
-<div class="profile-avatar-row">
-<div class="profile-avatar" id="profile-avatar-box">👾</div>
-<div class="profile-info-col">
-<div id="profile-username" class="profile-username">PLAYER_1</div>
-<div id="profile-role" class="profile-role-tag">RUOLO: N/D</div>
-<div id="profile-activity" class="profile-activity-tag">ATTIVITÀ: N/D</div>
-</div>
-</div>
-<button id="toggle-edit-btn" class="profile-edit-toggle">MODIFICA</button>
-<div id="edit-profile-box" class="edit-profile-box" style="display:none;">
+<section class="profile-card-header" aria-labelledby="profile-username">
+  <div class="profile-avatar-row">
+    <div class="profile-avatar" id="profile-avatar-box" aria-hidden="true">👾</div>
+    <div>
+      <h3 id="profile-username" class="profile-username"></h3>
+      <div id="profile-role" class="profile-role-tag" hidden></div>
+      <div id="profile-activity" class="profile-activity-tag" hidden></div>
+    </div>
+  </div>
+  <dl class="profile-score">
+    <div><dt>Punti totali</dt><dd id="profile-total">—</dd></div>
+    <div><dt>Grado arcade</dt><dd id="profile-rank">—</dd></div>
+  </dl>
+</section>
+<button id="toggle-edit-btn" class="profile-edit-toggle" type="button" aria-expanded="false" aria-controls="edit-profile-box">Modifica profilo</button>
+<div id="edit-profile-box" class="edit-profile-box" hidden>
 <label class="edit-subtitle" for="edit-name-input">NOME</label>
 <input type="text" id="edit-name-input" class="profile-edit-input" autocomplete="given-name" maxlength="18">
 <label class="edit-subtitle" for="edit-email-input">MAIL DI ACCESSO</label>
@@ -118,62 +128,26 @@
 <select id="edit-role-select" class="profile-edit-input"></select>
 <label class="edit-subtitle" for="edit-activity-select">ATTIVITÀ</label>
 <select id="edit-activity-select" class="profile-edit-input"></select>
-<div class="edit-subtitle">AVATAR</div>
-<div id="avatar-picker-grid" class="avatar-picker-grid"></div>
-<button id="save-profile-changes-btn" class="auth-btn profile-save-btn">SALVA MODIFICHE ►</button>
-</div>
-</div>
-
-<div class="profile-tabs" role="tablist">
-<button class="profile-tab active" data-profile-tab="games">GALLERIA GIOCHI</button>
-<button class="profile-tab" data-profile-tab="printer">STAMPANTE CREATIVA</button>
+<div class="edit-subtitle" id="avatar-picker-label">AVATAR</div>
+<div id="avatar-picker-grid" class="avatar-picker-grid" role="group" aria-labelledby="avatar-picker-label"></div>
+<button id="save-profile-changes-btn" class="auth-btn" type="button">Salva modifiche</button>
 </div>
 
-<section id="profile-panel-games" class="profile-tab-panel active">
-<div class="library-grid">
-<div class="game-cartridge">
-<img src="../games/feedback-invaders/assets/copertina.png" class="cart-cover" alt="Invaders">
-<div class="cart-title">INVADERS</div>
-<div class="cart-score" id="stat-invaders">0 PTS</div>
-<div class="cart-score" id="stat-invaders-endless" hidden></div>
-</div>
-<div class="game-cartridge">
-<img src="../games/file-bomber/assets/copertina.png" class="cart-cover" alt="File Bomber">
-<div class="cart-title">FILE BOMBER</div>
-<div class="cart-score" id="stat-cyber">0 PTS</div>
-</div>
-<div class="game-cartridge">
-<img src="../games/pixel-punch/assets/copertina.png" class="cart-cover" alt="Pixel Punch">
-<div class="cart-title">PIXEL PUNCH</div>
-<div class="cart-score" id="stat-punch">0 PTS</div>
-</div>
-<div class="game-cartridge">
-<img src="../games/deadline-drive/assets/copertina.png" class="cart-cover" alt="Deadline Drive">
-<div class="cart-title">DEADLINE DRIVE</div>
-<div class="cart-score" id="stat-dodge">0 PTS</div>
-</div>
-</div>
-</section>
-
-<section id="profile-panel-printer" class="profile-tab-panel">
-<div class="saved-advice-card">
-  <div class="saved-advice-summary">
-    <span id="saved-advice-status" role="status">NESSUN CONSIGLIO CONSERVATO</span>
-    <span id="saved-advice-count">0</span>
+<section class="saved-advice-card" aria-labelledby="profile-printer-title">
+  <div class="profile-printer-heading">
+    <h3 id="profile-printer-title">Stampante creativa</h3>
+    <span id="saved-advice-count" hidden></span>
   </div>
-  <button id="toggle-advice-archive-btn" class="saved-advice-btn">APRI L'ARCHIVIO</button>
-  <div id="saved-advice-archive" class="saved-advice-archive" style="display:none;"></div>
-</div>
+  <p id="saved-advice-status" role="status"></p>
+  <div id="saved-advice-latest" hidden></div>
+  <button id="toggle-advice-archive-btn" class="saved-advice-btn" type="button" aria-expanded="false" aria-controls="saved-advice-archive">Apri l’archivio</button>
+  <div id="saved-advice-archive" class="saved-advice-archive" hidden></div>
 </section>
 
-<button id="profile-close-btn" class="auth-btn">
-TORNA AL GIOCO
-</button>
-
-<button id="profile-logout-btn" class="auth-btn" style="background:#550022; margin-top:6px;">
-LOGOUT / CAMBIA UTENTE
-</button>
-<p id="profile-logout-error" class="flow-error" role="status" hidden></p>
+<footer class="profile-footer">
+  <button id="profile-logout-btn" type="button">Esci / Cambia utente</button>
+  <p id="profile-logout-error" class="flow-error" role="status" hidden></p>
+</footer>
 
 </div>
 </div>
@@ -371,6 +345,9 @@ const gamerRanks = [
 ];
 const introModal = document.getElementById('intro-story-modal');
 const storyNext = document.getElementById('story-next-btn');
+const storyClose = document.getElementById('story-close-btn');
+const profileModal = document.getElementById('profile-modal');
+const profileClose = document.getElementById('profile-close-btn');
 const hubControls = document.getElementById('top-header-bar');
 
 if (window.visualViewport) {
@@ -386,7 +363,7 @@ if (window.visualViewport) {
   updateStudioViewport();
 }
 
-document.body.append(quickGames, introModal, document.getElementById('profile-modal'), document.getElementById('leaderboard-modal'));
+document.body.append(quickGames, introModal, profileModal, document.getElementById('leaderboard-modal'));
 
 const studioThemeMeta = document.querySelector('meta[name="theme-color"]');
 const studioStatusBand = document.querySelector('.studio-status-band');
@@ -394,8 +371,7 @@ const studioLayerSelector = '#hub-loader, .flow-overlay, .auth-overlay';
 function syncStudioTheme() {
   let surface = studioWrapper;
   let topZ = -Infinity;
-  // The profile can stay open underneath the character picker. For equal
-  // stacking levels the last body child is the one painted on top.
+  // For equal stacking levels the last body child is the one painted on top.
   for (const layer of document.querySelectorAll(studioLayerSelector)) {
     if (layer.hidden) continue;
     const style = getComputedStyle(layer);
@@ -424,12 +400,8 @@ syncStudioTheme();
 const returningFromGame = studioSessionPrefs.get('arcade_game_pending') === 'true' || studioPrefs.get('arcade_game_pending') === 'true';
 
 const STORY_STEPS = [
-  'È una giornata come tutte le altre qua in ACTING OUT.',
-  'Video da montare, grafiche da chiudere, consegne che incombono.',
-  'Ma oggi c’è qualcosa di diverso.',
-  'Da qualche parte nello studio sono comparsi quattro cabinati.',
-  'E a quanto pare… qualcuno ha già iniziato a fare sul serio con i punteggi.',
-  'Il lavoro può aspettare... ... ...  La classifica no.'
+  'Sembrava una normale giornata in ACTING OUT: video da montare, grafiche da chiudere e consegne che incombevano.',
+  'Poi sono apparsi quattro cabinati e tutti hanno improvvisamente trovato tempo per battere un record. Le consegne? Dopo un’ultima partita.'
 ];
 let currentStoryIndex = 0;
 
@@ -443,14 +415,14 @@ function renderStoryStep() {
 function openIntroStoryModal() {
   currentStoryIndex = 0;
   renderStoryStep();
-  hubControls.inert = true;
+  studioWrapper.inert = true;
   introModal.style.display = 'flex';
   storyNext.focus({ preventScroll: true });
 }
 function closeIntro() {
   studioPrefs.set('arcade_hub_intro_seen', 'true');
   introModal.style.display = 'none';
-  hubControls.inert = false;
+  studioWrapper.inert = false;
   menuButton.focus({ preventScroll: true });
 }
 
@@ -543,12 +515,8 @@ storyNext.addEventListener('click', () => {
     renderStoryStep();
   }
 });
-introModal.addEventListener('keydown', event => {
-  if (event.key === 'Tab') {
-    event.preventDefault();
-    storyNext.focus();
-  }
-});
+storyClose.addEventListener('click', closeIntro);
+bindDialogKeys(introModal, closeIntro);
 document.getElementById('close-quick-games').addEventListener('click', closeQuickGames);
 bindDialogKeys(quickGames, closeQuickGames);
 quickGames.querySelectorAll('[data-arcade-url]').forEach(button => {
@@ -583,9 +551,9 @@ window.addEventListener('arcade:sessionchange', () => {
     studioIdentity = identity;
     adviceArchiveRequest?.abort();
     if (document.getElementById('leaderboard-modal').style.display === 'flex') switchLBTab(currentLBGameKey);
-    if (document.getElementById('profile-modal').style.display === 'flex') {
+    if (profileModal.style.display === 'flex') {
+      closeProfileModal();
       if (user?.account) openProfileModal();
-      else document.getElementById('profile-modal').style.display = 'none';
     }
   }
   const currentScene = game?.scene.getScene('MainHub');
@@ -616,52 +584,62 @@ const user = window.ArcadeApi?.getUser();
 const status = document.getElementById('saved-advice-status');
 const count = document.getElementById('saved-advice-count');
 const list = document.getElementById('saved-advice-archive');
+const latest = document.getElementById('saved-advice-latest');
 adviceArchiveRequest?.abort();
 const request = new AbortController();
 adviceArchiveRequest = request;
-status.textContent = 'CARICAMENTO ARCHIVIO…';
-count.textContent = '—';
+status.textContent = 'Caricamento dei consigli…';
+count.hidden = true;
+latest.hidden = true;
+latest.replaceChildren();
 list.replaceChildren();
 try {
   if (!user) throw new Error('Sessione non disponibile.');
   const { entries } = await ArcadeApi.request('advice-list', { expectedUserId: user.id }, { signal: request.signal });
   if (!request.signal.aborted && ArcadeApi.getUser()?.id === user.id) renderSavedAdviceArchive(entries);
 } catch (error) {
-  if (!request.signal.aborted) status.textContent = 'ARCHIVIO NON DISPONIBILE. RIPROVA TRA POCO.';
+  if (!request.signal.aborted) status.textContent = 'Archivio non disponibile. Riprova tra poco.';
+} finally {
+  if (adviceArchiveRequest === request) adviceArchiveRequest = undefined;
 }
 }
 
-function renderSavedAdviceArchive(archive) {
-const today = getAdviceDayKey();
-const todayAdvice = archive.some(item => item.date === today);
-const status = document.getElementById('saved-advice-status');
-const count = document.getElementById('saved-advice-count');
-const list = document.getElementById('saved-advice-archive');
-
-status.textContent = todayAdvice ? 'CONSIGLIO DI OGGI CONSERVATO ✓' : 'OGGI LA STAMPANTE TI ASPETTA';
-count.textContent = String(archive.length);
-list.replaceChildren();
-
-if (!archive.length) {
-  const empty = document.createElement('div');
-  empty.className = 'saved-advice-empty';
-  empty.textContent = 'Avvicinati alla Stampante dei Consigli nello Studio per ricevere la prima predizione.';
-  list.appendChild(empty);
-  return;
-}
-
-archive.forEach(item => {
+function createAdviceEntry(item, caption = '') {
   const card = document.createElement('article');
   card.className = 'saved-advice-entry';
   const date = document.createElement('div');
   date.className = 'saved-advice-date';
-  date.textContent = formatAdviceDate(item.date);
+  date.textContent = caption + formatAdviceDate(item.date);
   const copy = document.createElement('div');
   copy.className = 'saved-advice-copy';
   copy.textContent = item.text;
   card.append(date, copy);
-  list.appendChild(card);
-});
+  return card;
+}
+
+function renderSavedAdviceArchive(archive) {
+  const status = document.getElementById('saved-advice-status');
+  const count = document.getElementById('saved-advice-count');
+  const list = document.getElementById('saved-advice-archive');
+  const latest = document.getElementById('saved-advice-latest');
+  const [lastSaved] = archive;
+  count.hidden = false;
+  count.textContent = archive.length === 1 ? '1 consiglio salvato' : `${archive.length} consigli salvati`;
+  latest.hidden = !lastSaved;
+  latest.replaceChildren();
+  if (lastSaved) {
+    latest.append(createAdviceEntry(lastSaved, 'Ultimo consiglio · '));
+    status.textContent = '';
+  } else {
+    status.textContent = 'Avvicinati alla Stampante dei Consigli nello Studio per ricevere la prima predizione.';
+  }
+  list.replaceChildren(...archive.map(item => createAdviceEntry(item)));
+  if (!lastSaved) {
+    const empty = document.createElement('p');
+    empty.className = 'saved-advice-empty';
+    empty.textContent = 'Nessun consiglio in archivio.';
+    list.append(empty);
+  }
 }
 
 function updateHeaderDOM() {
@@ -682,6 +660,7 @@ function updateHeaderDOM() {
   document.getElementById('header-score-label').textContent = points + ' PTS';
   scoresButton.setAttribute('aria-label', user ? `I tuoi punteggi, ${points} punti` : 'I tuoi punteggi');
   document.getElementById('score-total').textContent = user ? points + ' PTS' : '—';
+  document.getElementById('profile-total').textContent = user?.account ? points : '—';
   renderGamerRank(user, total, unlocked);
   const status = document.getElementById('score-status');
   status.hidden = Boolean(user);
@@ -702,7 +681,9 @@ function renderGamerRank(user, total, invadersCleared) {
   const finalLevel = gamerRanks.length;
   const level = cleared === 4 ? finalLevel : Math.min(finalLevel - 1, Number(total / rankStep));
   studioScores.querySelector('.flow-card').dataset.rank = String(level);
-  document.getElementById('score-rank').textContent = user ? gamerRanks[level - 1] || 'A caccia del titolo' : '—';
+  const rank = user ? gamerRanks[level - 1] || 'A caccia del titolo' : '—';
+  document.getElementById('score-rank').textContent = rank;
+  document.getElementById('profile-rank').textContent = user?.account ? rank : '—';
   document.getElementById('score-level').textContent = (user ? level : '—') + '/' + finalLevel;
   document.getElementById('score-wins').textContent = (user ? cleared : '—') + '/4';
   const meter = document.getElementById('score-rank-meter');
@@ -976,7 +957,7 @@ this.time.delayedCall(600, () => {
   studioState = 'ready';
   studioPrefs.set('arcade_hub_character', this.selectedSkin);
   studioLoader.hidden = true;
-  studioWrapper.inert = !studioMenu.hidden || !studioScores.hidden;
+  studioWrapper.inert = !studioMenu.hidden || !studioScores.hidden || profileModal.style.display === 'flex';
 
   // SE È IL PRIMO INGRESSO, APRE SUBITO LA MODALE RACCONTO A TUTTO SCHERMO
   if (isFirstHubTime && !returningFromGame) {
@@ -1559,7 +1540,7 @@ return;
 
 if (this.isDialogueOpen || this.isAdviceOpen || this.isPrinterBusy || !quickGames.hidden ||
     document.getElementById('intro-story-modal').style.display === 'flex' ||
-    document.getElementById('profile-modal').style.display === 'flex' ||
+    profileModal.style.display === 'flex' ||
     document.getElementById('leaderboard-modal').style.display === 'flex' ||
     document.querySelector('.flow-overlay:not([hidden])')) {
 this.player.setVelocityX(0);
@@ -1774,39 +1755,41 @@ async function startStudio(refresh = false) {
 
 let currentLBGameKey = 'feedbackInvaders';
 let leaderboardRequest;
+const editProfile = document.getElementById('edit-profile-box');
+const editProfileButton = document.getElementById('toggle-edit-btn');
+const adviceArchive = document.getElementById('saved-advice-archive');
+const adviceArchiveButton = document.getElementById('toggle-advice-archive-btn');
 
 function openProfileModal() {
+  if (!populateProfile()) return;
+  updateHeaderDOM();
+  loadSavedAdviceArchive();
+  studioWrapper.inert = true;
+  profileModal.style.display = 'flex';
+  profileClose.focus();
+}
+
+function populateProfile() {
 const user = window.ArcadeApi?.getUser();
-if (!user?.account) return;
-const s = user.stats || {};
+if (!user?.account) return false;
 
 document.getElementById('profile-username').innerText = user.username;
 const roleTag = document.getElementById('profile-role');
 const activityTag = document.getElementById('profile-activity');
 roleTag.innerText = user.role ? "RUOLO: " + user.role : "";
 activityTag.innerText = user.activity ? "ATTIVITÀ: " + user.activity : "";
-roleTag.style.display = user.role ? 'block' : 'none';
-activityTag.style.display = user.activity ? 'block' : 'none';
+roleTag.hidden = !user.role;
+activityTag.hidden = !user.activity;
 
 const avatarBox = document.getElementById('profile-avatar-box');
 if (AVATAR_LIST.includes(user.avatar)) {
-const avatar = document.createElement('img');
-avatar.src = resolveAppAsset(user.avatar);
-avatar.alt = 'Avatar';
-avatarBox.replaceChildren(avatar);
+  const avatar = document.createElement('img');
+  avatar.src = resolveAppAsset(user.avatar);
+  avatar.alt = '';
+  avatarBox.replaceChildren(avatar);
 } else {
 avatarBox.innerText = "👾";
 }
-
-document.getElementById('stat-invaders').innerText = (s.feedbackInvaders || 0).toLocaleString() + " PTS";
-const endlessStat = document.getElementById('stat-invaders-endless');
-const endlessScore = Number(s.feedbackInvadersEndless) || 0;
-endlessStat.hidden = endlessScore <= 0;
-endlessStat.textContent = '∞ ' + endlessScore.toLocaleString() + ' PTS';
-document.getElementById('stat-cyber').innerText = (s.cyberRun || 0).toLocaleString() + " PTS";
-document.getElementById('stat-punch').innerText = (s.pixelPunch || 0).toLocaleString() + " PTS";
-document.getElementById('stat-dodge').innerText = (s.deadlineDrive || 0).toLocaleString() + " PTS";
-loadSavedAdviceArchive();
 
 selectedAvatarForEdit = AVATAR_LIST.includes(user.avatar) ? user.avatar : AVATAR_LIST[0];
 renderAvatarPickerGrid();
@@ -1815,7 +1798,7 @@ document.getElementById('edit-email-input').value = user.email || '';
 fillProfileSelect('edit-role-select', PROFILE_ROLES, user.role || '', 'Nessun ruolo');
 fillProfileSelect('edit-activity-select', PROFILE_ACTIVITIES, user.activity || '', 'Nessuna attività');
 
-document.getElementById('profile-modal').style.display = 'flex';
+return true;
 }
 
 function fillProfileSelect(id, values, selected, emptyLabel) {
@@ -1835,43 +1818,51 @@ if (!grid) return;
 grid.innerHTML = "";
 const fragment = document.createDocumentFragment();
 
-AVATAR_LIST.forEach((src) => {
-const img = document.createElement('img');
-img.src = resolveAppAsset(src);
-img.loading = "lazy";
-img.className = `avatar-pick-item ${src === selectedAvatarForEdit ? 'selected' : ''}`;
-img.onerror = function() { this.style.display = 'none'; };
-
-img.onclick = function() {
-selectedAvatarForEdit = src;
-grid.querySelectorAll('.avatar-pick-item').forEach(el => el.classList.remove('selected'));
-this.classList.add('selected');
-};
-fragment.appendChild(img);
+AVATAR_LIST.forEach((src, index) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'avatar-pick-item';
+  button.setAttribute('aria-label', `Avatar ${index + 1}`);
+  button.setAttribute('aria-pressed', String(src === selectedAvatarForEdit));
+  const img = document.createElement('img');
+  img.src = resolveAppAsset(src);
+  img.alt = '';
+  img.loading = 'lazy';
+  img.onerror = () => { button.hidden = true; };
+  button.append(img);
+  button.onclick = () => {
+    selectedAvatarForEdit = src;
+    grid.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-pressed', 'true');
+  };
+  fragment.append(button);
 });
 
 grid.appendChild(fragment);
 }
 
-document.getElementById('toggle-edit-btn').addEventListener('click', () => {
-const box = document.getElementById('edit-profile-box');
-box.style.display = box.style.display === 'none' ? 'block' : 'none';
+function setProfileEditOpen(open) {
+  editProfile.hidden = !open;
+  editProfileButton.setAttribute('aria-expanded', String(open));
+  editProfileButton.textContent = open ? 'Chiudi modifica' : 'Modifica profilo';
+}
+
+editProfileButton.addEventListener('click', () => {
+  setProfileEditOpen(editProfile.hidden);
 });
 
-document.querySelectorAll('.profile-tab').forEach(button => {
-button.addEventListener('click', () => {
-  document.querySelectorAll('.profile-tab').forEach(tab => tab.classList.toggle('active', tab === button));
-  document.querySelectorAll('.profile-tab-panel').forEach(panel => panel.classList.toggle('active', panel.id === `profile-panel-${button.dataset.profileTab}`));
-});
-});
+function setAdviceArchiveOpen(open) {
+  adviceArchive.hidden = !open;
+  adviceArchiveButton.setAttribute('aria-expanded', String(open));
+  adviceArchiveButton.textContent = open ? 'Chiudi l’archivio' : 'Apri l’archivio';
+}
 
-document.getElementById('toggle-advice-archive-btn').addEventListener('click', () => {
-const archive = document.getElementById('saved-advice-archive');
-const button = document.getElementById('toggle-advice-archive-btn');
-const opening = archive.style.display === 'none';
-if (opening) loadSavedAdviceArchive();
-archive.style.display = opening ? 'grid' : 'none';
-button.textContent = opening ? 'CHIUDI L\'ARCHIVIO' : 'APRI L\'ARCHIVIO';
+adviceArchiveButton.addEventListener('click', () => {
+  const opening = adviceArchive.hidden;
+  if (opening && !adviceArchiveRequest && document.getElementById('saved-advice-count').hidden) {
+    loadSavedAdviceArchive();
+  }
+  setAdviceArchiveOpen(opening);
 });
 
 document.getElementById('save-profile-changes-btn').addEventListener('click', async () => {
@@ -1884,24 +1875,28 @@ if (!username) return alert('Inserisci il tuo nome.');
 if (!emailInput.reportValidity()) return;
 
 const saveBtn = document.getElementById('save-profile-changes-btn');
+const expectedUserId = ArcadeApi.getUser()?.id;
 saveBtn.disabled = true;
-saveBtn.innerText = "SALVATAGGIO...";
+saveBtn.textContent = 'Salvataggio…';
 
 try {
 const { user } = await ArcadeApi.request('update-account', {
   username, email, avatar: selectedAvatarForEdit, role, activity,
-  expectedUserId: ArcadeApi.getUser()?.id
+  expectedUserId
 });
+if (ArcadeApi.getUser()?.id !== expectedUserId) return;
 ArcadeApi.setUser(user);
-document.getElementById('edit-profile-box').style.display = 'none';
-updateHeaderDOM();
-openProfileModal();
+if (profileModal.style.display === 'flex') {
+  populateProfile();
+  setProfileEditOpen(false);
+  editProfileButton.focus();
+}
 alert('Profilo aggiornato con successo!');
 } catch (e) {
 alert(e.message);
 } finally {
 saveBtn.disabled = false;
-saveBtn.innerText = "SALVA MODIFICHE ►";
+saveBtn.textContent = 'Salva modifiche';
 }
 });
 
@@ -1979,9 +1974,19 @@ listEl.innerHTML = records.map(r => `
 </div>` : '');
 }
 
-document.getElementById('profile-close-btn').addEventListener('click', () => {
-document.getElementById('profile-modal').style.display = 'none';
-menuButton.focus();
+function closeProfileModal() {
+  profileModal.style.display = 'none';
+  setProfileEditOpen(false);
+  setAdviceArchiveOpen(false);
+  adviceArchiveRequest?.abort();
+  studioWrapper.inert = studioState !== 'ready';
+  if (!studioWrapper.inert) menuButton.focus();
+}
+
+profileClose.addEventListener('click', closeProfileModal);
+bindDialogKeys(profileModal, closeProfileModal);
+profileModal.addEventListener('click', event => {
+  if (event.target === profileModal) closeProfileModal();
 });
 
 document.getElementById('lb-close-btn').addEventListener('click', () => {
@@ -2010,6 +2015,6 @@ try {
 void startStudio();
 </script>
 
-<script src="hub-flow.js?v=20261209t"></script>
+<script src="hub-flow.js?v=20261210"></script>
 </body>
 </html>

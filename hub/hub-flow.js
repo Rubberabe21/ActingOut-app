@@ -147,7 +147,6 @@ async function saveCharacter(file) {
   clearRequestedCharacter();
   rememberCharacter(file);
   close('character-picker');
-  $('profile-modal').style.display = 'none';
   api.setUser(user);
   if (studioState === 'ready') menuButton.focus();
 }
@@ -215,29 +214,15 @@ function drawCharacter() {
     }
   };
 }
-function addProfileActions() {
-  const tabs = document.querySelector('.profile-tabs');
-  if (!tabs || $('change-acting-character')) return;
-  const button = document.createElement('button');
-  button.id = 'change-acting-character';
-  button.className = 'auth-btn profile-character-button';
-  button.textContent = 'PERSONAGGIO DELLO STUDIO';
-  button.onclick = () => characterPicker(button);
-  tabs.before(button);
-}
 $('header-user-btn').addEventListener('click', () => {
   leaveStudioMenu();
   if (isGuest()) loginForm();
-  else {
-    openProfileModal();
-    $('toggle-edit-btn').focus();
-  }
+  else openProfileModal();
 });
 $('menu-character-btn').addEventListener('click', event => {
   leaveStudioMenu();
   characterPicker(event.currentTarget);
 });
-bindDialogKeys($('profile-modal'), () => $('profile-close-btn').click());
 function showGamePointer(){if(document.querySelector('.game-pointer'))return;const tip=document.createElement('div');tip.className='game-pointer';tip.innerHTML='<img src="../assets/hub/freccia_giocare.png" alt="Per giocare, vai a destra">';($('game-wrapper')||document.body).append(tip)}
 const storyModal=$('intro-story-modal'),storyObserver=new MutationObserver(()=>{if(storyModal.style.display==='none'&&studioPrefs.get('arcade_hub_intro_seen')==='true')showGamePointer()});storyObserver.observe(storyModal,{attributes:true,attributeFilter:['style']});
 function offerGameSignup(user) {
@@ -268,7 +253,6 @@ function offerGameSignup(user) {
 }
 hubSession.then(offerGameSignup);
 window.addEventListener('arcade:sessionchange', () => offerGameSignup(window.ArcadeApi?.getUser()));
-addProfileActions();
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
   const scene = game?.scene.getScene('MainHub');
