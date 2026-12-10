@@ -23,7 +23,7 @@
 <script src="../shared/js/audio-manager.js"></script>
 <script src="printer-predictions.js"></script>
 
-<link rel="stylesheet" href="hub.css?v=20261210">
+<link rel="stylesheet" href="hub.css?v=20261210c">
 <link rel="stylesheet" href="hub-flow.css?v=20261210b">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 </head>
@@ -390,12 +390,16 @@ function syncStudioTheme() {
       topZ = z;
     }
   }
-  const color = getComputedStyle(surface).getPropertyValue('--studio-surface-edge').trim();
+  const style = getComputedStyle(surface);
+  const color = style.getPropertyValue('--studio-surface-edge').trim();
+  const menuOpen = surface.matches('.flow-overlay, .auth-overlay:not(#intro-story-modal)');
+  const root = document.documentElement;
   // Keep the sampled edge in the visible panel's background stacking layer.
   if (studioStatusBand.parentElement !== surface) surface.prepend(studioStatusBand);
-  document.documentElement.toggleAttribute('data-studio-panel', surface !== studioWrapper || studioWrapper.hasAttribute('data-advice-open'));
-  document.documentElement.style.setProperty('--arcade-edge-color', color);
-  studioThemeMeta.content = color;
+  root.toggleAttribute('data-studio-panel', surface !== studioWrapper || studioWrapper.hasAttribute('data-advice-open'));
+  root.toggleAttribute('data-studio-menu', menuOpen);
+  root.style.setProperty('--arcade-edge-color', color);
+  studioThemeMeta.content = menuOpen ? style.getPropertyValue('--studio-menu-edge').trim() : color;
 }
 const studioThemeObserver = new MutationObserver(syncStudioTheme);
 function observeStudioLayer(layer) {

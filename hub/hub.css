@@ -1,6 +1,8 @@
 :root {
   --studio-surface-edge: #ddb0a3;
   --studio-loading-edge: #07131d;
+  /* The 84% menu scrim over the top of the Studio wall, for native chrome. */
+  --studio-menu-edge: #27282d;
   --arcade-edge-color: var(--studio-loading-edge);
   --studio-floor: #ce9573;
   --studio-height: 100vh;
@@ -689,6 +691,9 @@ opacity: 0.5;
 @media (pointer: coarse), (max-width: 699px), (display-mode: standalone) {
   :root { color-scheme: light; }
 
+  html[data-studio-menu] { background-color: var(--studio-menu-edge); }
+  :root[data-studio-menu] .studio-status-band { background-color: transparent; }
+
   /* Fill the current viewport, including the space reclaimed when browser bars retract. */
   body {
     position: relative;
@@ -699,6 +704,16 @@ opacity: 0.5;
   #game-wrapper { position: absolute; inset-block: 0; height: auto; }
   #intro-story-modal { position: absolute; }
   #game-wrapper, #game-container { background-color: var(--arcade-edge-color); }
+}
+
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) and (orientation: portrait) {
+    /* If Safari owns the notch, give it a sample of the composited backdrop. */
+    :root[data-studio-menu] .studio-status-band {
+      height: max(0px, calc(12px - var(--studio-safe-top)));
+      background-color: var(--studio-menu-edge);
+    }
+  }
 }
 
 @media (display-mode: standalone) {
