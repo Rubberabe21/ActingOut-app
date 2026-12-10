@@ -24,7 +24,7 @@
 <script src="printer-predictions.js"></script>
 
 <link rel="stylesheet" href="hub.css?v=20261210">
-<link rel="stylesheet" href="hub-flow.css?v=20261210">
+<link rel="stylesheet" href="hub-flow.css?v=20261210b">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 </head>
 
@@ -104,6 +104,8 @@
   <button id="profile-close-btn" class="studio-panel-close" type="button" aria-label="Torna al gioco">×</button>
 </div>
 
+<div class="profile-layout">
+<div class="profile-account">
 <section class="profile-card-header" aria-labelledby="profile-username">
   <div class="profile-avatar-row">
     <div class="profile-avatar" id="profile-avatar-box" aria-hidden="true">👾</div>
@@ -117,8 +119,8 @@
     <div><dt>Punti totali</dt><dd id="profile-total">—</dd></div>
     <div><dt>Grado arcade</dt><dd id="profile-rank">—</dd></div>
   </dl>
+  <button id="toggle-edit-btn" class="profile-edit-toggle" type="button" aria-expanded="false" aria-controls="edit-profile-box">Modifica profilo</button>
 </section>
-<button id="toggle-edit-btn" class="profile-edit-toggle" type="button" aria-expanded="false" aria-controls="edit-profile-box">Modifica profilo</button>
 <div id="edit-profile-box" class="edit-profile-box" hidden>
 <label class="edit-subtitle" for="edit-name-input">NOME</label>
 <input type="text" id="edit-name-input" class="profile-edit-input" autocomplete="given-name" maxlength="18">
@@ -132,17 +134,24 @@
 <div id="avatar-picker-grid" class="avatar-picker-grid" role="group" aria-labelledby="avatar-picker-label"></div>
 <button id="save-profile-changes-btn" class="auth-btn" type="button">Salva modifiche</button>
 </div>
+</div>
 
 <section class="saved-advice-card" aria-labelledby="profile-printer-title">
-  <div class="profile-printer-heading">
+  <div class="profile-printer">
     <h3 id="profile-printer-title">Stampante creativa</h3>
-    <span id="saved-advice-count" hidden></span>
+    <div class="printer-controls">
+      <div class="printer-display"><span id="saved-advice-count" hidden></span></div>
+      <button id="toggle-advice-archive-btn" class="saved-advice-btn" type="button" aria-expanded="false" aria-controls="saved-advice-archive">Apri l’archivio</button>
+    </div>
+    <div class="printer-slot" aria-hidden="true"></div>
   </div>
-  <p id="saved-advice-status" role="status"></p>
-  <div id="saved-advice-latest" hidden></div>
-  <button id="toggle-advice-archive-btn" class="saved-advice-btn" type="button" aria-expanded="false" aria-controls="saved-advice-archive">Apri l’archivio</button>
+  <div class="printer-output">
+    <p id="saved-advice-status" role="status"></p>
+    <div id="saved-advice-latest" hidden></div>
+  </div>
   <div id="saved-advice-archive" class="saved-advice-archive" hidden></div>
 </section>
+</div>
 
 <footer class="profile-footer">
   <button id="profile-logout-btn" type="button">Esci / Cambia utente</button>
