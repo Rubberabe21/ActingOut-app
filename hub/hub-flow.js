@@ -1,5 +1,6 @@
 (()=>{
-const $=id=>document.getElementById(id),chars=[['Tommaso','tommi.png','Founder'],['Giampaolo','giampa.png','Founder'],['Paolo','bretto.png','Founder'],['Davide','dave.png','Videomaker Senior'],['Tobias','tobi.png','Editor Junior'],['Luca','rabe.png','Videomaker Senior'],['Giulia','giulia.png','Editor Senior'],['Laura','laura.png','Grafica Senior'],['Guido','guido.png','Grafico Junior'],['Iris','iris.png','Producer Junior'],['Cristina','tosatto.png','Producer Senior'],['Rachele','rache.png','Producer Senior']];
+const $ = id => document.getElementById(id);
+const chars = StudioCharacters.roster;
 const norm=v=>String(v||'').trim().toLocaleLowerCase('it');
 let charPos = 0;
 let pickerTrigger;
@@ -124,7 +125,7 @@ async function authenticate(form, errorMessage, action, payload) {
 
 function rememberCharacter(file) {
   studioPrefs.set('arcade_hub_character', file);
-  studioPrefs.set('arcade_hub_character_name', STUDIO_NAMES[file]);
+  studioPrefs.set('arcade_hub_character_name', StudioCharacters.get(file).name);
 }
 
 function characterPicker(trigger) {
@@ -132,7 +133,7 @@ function characterPicker(trigger) {
   const user = window.ArcadeApi?.getUser();
   pickerUserId = user?.id;
   const saved = preferredStudioCharacter();
-  charPos = Math.max(0, chars.findIndex(character => character[1] === saved));
+  charPos = Math.max(0, chars.findIndex(character => character.file === saved));
   drawCharacter();
   $('flow-save-char').focus();
 }
@@ -150,24 +151,19 @@ async function saveCharacter(file) {
   api.setUser(user);
   if (studioState === 'ready') menuButton.focus();
 }
-const poseFiles = {
-  'iris.png': 'iris_frontale.png',
-  'rabe.png': 'rabe_frontale.png',
-  'laura.png': 'laura_frontale.png',
-  'guido.png': 'guido_frontale.png',
-  'bretto.png': 'bretto_frontale.png',
-  'tobi.png': 'tobi_frontale.png'
-};
 function drawCharacter() {
-  const [name, file, role] = chars[charPos];
-  const pose = poseFiles[file];
-  const src = pose ? `../assets/hub/pose/${pose}` : `../assets/hub/player/${file}`;
+  const character = chars[charPos];
+  const { name, file, role } = character;
   overlay('character-picker', `
     <div id="character-picker-title" class="flow-picker-title">SCEGLI IL TUO<br>PERSONAGGIO</div>
     <div class="flow-char-row">
       <button id="flow-prev" aria-label="Precedente">‹</button>
       <article>
-        <div class="flow-char-preview ${pose ? 'square-frame' : ''}"><img class="${pose ? 'pose-animated' : ''}" src="${src}" alt="${name}"></div>
+        <div class="flow-char-preview studio-character-preview">
+          <div class="studio-character-frame">
+            <img id="flow-character-img" alt="">
+          </div>
+        </div>
         <h2>${name}</h2><p>${role}</p>
         <div class="flow-char-dots">${chars.map((_,i) => `<i class="${i === charPos ? 'active' : ''}"></i>`).join('')}</div>
       </article>
@@ -176,6 +172,7 @@ function drawCharacter() {
     <p id="flow-character-error" class="flow-error" role="status" hidden></p>
     <button id="flow-save-char" class="flow-primary">SCEGLI</button>
     <button id="flow-cancel-char" class="flow-secondary">ANNULLA</button>`);
+  StudioCharacters.renderPreview($('flow-character-img'), character);
   const step = (direction, id) => {
     charPos = (charPos + direction + chars.length) % chars.length;
     drawCharacter();
@@ -223,7 +220,7 @@ $('menu-character-btn').addEventListener('click', event => {
   leaveStudioMenu();
   characterPicker(event.currentTarget);
 });
-function showGamePointer(){if(document.querySelector('.game-pointer'))return;const tip=document.createElement('div');tip.className='game-pointer';tip.innerHTML='<img src="../assets/hub/freccia_giocare.png" alt="Per giocare, vai a destra">';($('game-wrapper')||document.body).append(tip)}
+function showGamePointer(){if(document.querySelector('.game-pointer'))return;const tip=document.createElement('div');tip.className='game-pointer';tip.innerHTML='<img src="../assets/hub/freccia_giocare.webp" alt="Per giocare, vai a destra">';($('game-wrapper')||document.body).append(tip)}
 const storyModal=$('intro-story-modal'),storyObserver=new MutationObserver(()=>{if(storyModal.style.display==='none'&&studioPrefs.get('arcade_hub_intro_seen')==='true')showGamePointer()});storyObserver.observe(storyModal,{attributes:true,attributeFilter:['style']});
 function offerGameSignup(user) {
   if (!user) return;

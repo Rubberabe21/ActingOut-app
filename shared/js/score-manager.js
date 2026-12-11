@@ -5,13 +5,15 @@ const ArcadeScoreManager = (() => {
   const CAMPAIGN_KEYS = GAME_KEYS.filter(key => key !== 'feedbackInvadersEndless');
   const pendingPrefix = 'arcade-pending-score:';
   const mergedPrefix = 'arcade-merged-guest:';
+  const eventIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
   const submissions = new Map();
   const mergedGuests = new Map();
-  let playerId = ArcadeApi.getUser()?.id || null;
+  const damagedEntries = new Set();
   let retryTimer;
   let statusTimer;
   let flushTask;
-  let announcedPending = false;
+  let flushRequested = false;
+  let announcedPendingOwner;
 
   function toSafeInteger(value) {
     const parsed = Number.parseInt(value, 10);
@@ -65,13 +67,31 @@ const ArcadeScoreManager = (() => {
     catch { /* The server deduplicates a later retry by event ID. */ }
   }
 
+  function readPendingScore(key, stored) {
+    try {
+      const payload = JSON.parse(stored);
+      if (typeof payload?.eventId === 'string' && eventIdPattern.test(payload.eventId) &&
+          key === pendingPrefix + payload.eventId && typeof payload.expectedUserId === 'string' && payload.expectedUserId &&
+          GAME_KEYS.includes(payload.gameKey) && Number.isSafeInteger(payload.score) && payload.score >= 0 &&
+          typeof payload.countGame === 'boolean' && typeof payload.storyCompleted === 'boolean' &&
+          (!payload.storyCompleted || CAMPAIGN_KEYS.includes(payload.gameKey))) return payload;
+    } catch { /* Leave the original value available for diagnostics. */ }
+    if (!damagedEntries.has(key)) {
+      damagedEntries.add(key);
+      console.warn('Voce non valida nella coda dei punteggi:', key);
+    }
+    return null;
+  }
+
   function pendingFor(userId) {
     const scores = [];
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key?.startsWith(pendingPrefix)) continue;
-        const payload = JSON.parse(localStorage.getItem(key));
+        const stored = localStorage.getItem(key);
+        if (stored === null) continue;
+        const payload = readPendingScore(key, stored);
         if (payload && ownerOf(payload.expectedUserId) === userId) scores.push(payload);
       }
     } catch { /* Saving directly still works without browser storage. */ }
@@ -91,10 +111,13 @@ const ArcadeScoreManager = (() => {
     return CAMPAIGN_KEYS.filter(key => wins.has(key));
   }
 
-  function announcePending() {
-    if (announcedPending) return;
-    announcedPending = true;
-    notify('Punteggio in attesa. Verrà inviato al ritorno della connessione.');
+  function announcePending(ownerId) {
+    if (announcedPendingOwner && ownerOf(announcedPendingOwner) === ownerOf(ownerId)) return;
+    announcedPendingOwner = ownerId;
+    const activeId = ArcadeApi.getUser()?.id;
+    notify(activeId && activeId !== ownerOf(ownerId)
+      ? 'Punteggio in attesa. Accedi con il profilo usato per giocare.'
+      : 'Punteggio in attesa. Verrà inviato al ritorno della connessione.');
   }
 
   function scheduleRetry() {
@@ -121,14 +144,15 @@ const ArcadeScoreManager = (() => {
     const request = { ...payload, expectedUserId: ownerOf(payload.expectedUserId) };
     const task = ArcadeApi.request('score', request, { timeoutMs: 3000 })
       .then(update => {
-        forgetScore(payload.eventId);
-        return updateStats(update);
-      })
-      .catch(error => {
-        if (error.status && error.status < 500 && ![401, 409, 429].includes(error.status)) {
-          forgetScore(payload.eventId);
+        const stats = update?.user?.stats;
+        if (update?.acceptedEventId !== request.eventId || update?.user?.id !== request.expectedUserId ||
+            ![...GAME_KEYS, 'gamesPlayed'].every(key => Number.isSafeInteger(stats?.[key]) && stats[key] >= 0) ||
+            typeof stats.feedbackInvadersStoryCompleted !== 'boolean' || !Array.isArray(stats.completedCampaigns)) {
+          throw new Error('Conferma del punteggio non valida.');
         }
-        throw error;
+        const user = updateStats(update);
+        forgetScore(payload.eventId);
+        return user;
       })
       .finally(() => submissions.delete(payload.eventId));
     submissions.set(payload.eventId, task);
@@ -139,53 +163,70 @@ const ArcadeScoreManager = (() => {
     return !error.status || error.status >= 500 || [401, 409, 429].includes(error.status);
   }
 
-  function flushPendingScores() {
-    if (flushTask) return flushTask;
+  async function flushActiveScores() {
     const activeId = ArcadeApi.getUser()?.id;
     const scores = activeId ? pendingFor(activeId) : [];
-    if (!scores.length) return Promise.resolve();
+    if (!scores.length) return;
     if (navigator.onLine === false) {
-      announcePending();
-      return Promise.resolve();
+      announcePending(activeId);
+      return;
     }
-    flushTask = (async () => {
-      for (const payload of scores) {
-        if (ArcadeApi.getUser()?.id !== activeId) break;
-        try {
-          await submit(payload);
-        } catch (error) {
-          if (retryable(error)) {
-            announcePending();
-            scheduleRetry();
-            return;
-          }
-          notify('Punteggio rifiutato dal server.');
+    for (const payload of scores) {
+      if (ArcadeApi.getUser()?.id !== activeId) break;
+      try {
+        await submit(payload);
+      } catch (error) {
+        if (retryable(error)) {
+          announcePending(activeId);
+          scheduleRetry();
+          return;
         }
+        notify('Punteggio rifiutato dal server.');
       }
-      if (announcedPending && pendingFor(activeId).length === 0) {
-        announcedPending = false;
-        notify('Punteggio sincronizzato.');
-      }
-    })().finally(() => { flushTask = null; });
+    }
+    if (announcedPendingOwner && ownerOf(announcedPendingOwner) === activeId &&
+        ArcadeApi.getUser()?.id === activeId && pendingFor(activeId).length === 0) {
+      announcedPendingOwner = null;
+      notify('Punteggio sincronizzato.');
+    }
+  }
+
+  function flushPendingScores() {
+    flushRequested = true;
+    if (flushTask) return flushTask;
+    flushTask = Promise.resolve().then(async () => {
+      do {
+        flushRequested = false;
+        await flushActiveScores();
+      } while (flushRequested);
+    }).finally(() => {
+      flushTask = null;
+      if (flushRequested) return flushPendingScores();
+    });
     return flushTask;
   }
 
-  async function saveGameScore({ gameKey, score, countGame = true, storyCompleted = false, eventId = ArcadeApi.createEventId() }) {
+  function createScoreRun(ownerId = ArcadeApi.getUser()?.id || ArcadeApi.getLastKnownUserId()) {
+    const owner = ownerId || ArcadeApi.getSession().then(user => user?.id, () => null);
+    return { owner, eventId: ArcadeApi.createEventId() };
+  }
+
+  async function saveGameScore({ gameKey, score, countGame = true, storyCompleted = false, run = createScoreRun(), eventId = run.eventId }) {
     if (!GAME_KEYS.includes(gameKey)) throw new Error('Chiave gioco non valida');
+    if (typeof eventId !== 'string' || !eventIdPattern.test(eventId)) throw new Error('Identificatore del punteggio non valido.');
     try {
-      playerId ||= ArcadeApi.getUser()?.id || ArcadeApi.getLastKnownUserId();
-      if (!playerId) playerId = (await ArcadeApi.getSession())?.id;
-      if (!playerId) throw new Error('Sessione non disponibile.');
+      const ownerId = await run.owner;
+      if (!ownerId) throw new Error('Sessione non disponibile.');
       const payload = {
         gameKey,
         score: toSafeInteger(score),
         countGame,
         storyCompleted: CAMPAIGN_KEYS.includes(gameKey) && storyCompleted === true,
         eventId,
-        expectedUserId: ownerOf(playerId)
+        expectedUserId: ownerId
       };
       const stored = rememberScore(payload);
-      if (navigator.onLine !== false && ArcadeApi.getUser()?.id === payload.expectedUserId) {
+      if (navigator.onLine !== false && ArcadeApi.getUser()?.id === ownerOf(ownerId)) {
         try {
           return await submit(payload);
         } catch (error) {
@@ -194,11 +235,7 @@ const ArcadeScoreManager = (() => {
       } else if (!stored) {
         throw new Error('Salvataggio in attesa non disponibile.');
       }
-      if (ArcadeApi.getUser() && ArcadeApi.getUser().id !== payload.expectedUserId) {
-        notify('Punteggio in attesa. Accedi con il profilo usato per giocare.');
-      } else {
-        announcePending();
-      }
+      announcePending(ownerId);
       scheduleRetry();
       return { pending: true };
     } catch (error) {
@@ -207,20 +244,20 @@ const ArcadeScoreManager = (() => {
     }
   }
 
-  window.addEventListener('arcade:sessionchange', ({ detail: { user } }) => {
-    playerId ||= user?.id;
+  window.addEventListener('arcade:sessionchange', () => {
     void flushPendingScores();
   });
   window.addEventListener('arcade:guestmerged', ({ detail: { guestId, userId } }) => {
     mergedGuests.set(guestId, userId);
     try { localStorage.setItem(mergedPrefix + guestId, userId); }
     catch { /* An active page can still remember the merge in memory. */ }
+    void flushPendingScores();
   });
   window.addEventListener('online', () => {
     void ArcadeApi.getSession({ refresh: true }).then(flushPendingScores).catch(() => {});
   });
 
-  return { normalizeStats, saveGameScore, flushPendingScores, hasPendingStoryCompletion, completedCampaigns };
+  return { normalizeStats, createScoreRun, saveGameScore, flushPendingScores, hasPendingStoryCompletion, completedCampaigns };
 })();
 
 window.ArcadeScoreManager = ArcadeScoreManager;

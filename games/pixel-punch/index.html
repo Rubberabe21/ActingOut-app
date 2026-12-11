@@ -7,17 +7,12 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#111e19">
 <title>Pixel Punch - Agency Arcade</title>
+<link rel="icon" href="../../assets/icon-512.png">
+<link rel="preload" as="image" href="assets/copertina.webp" type="image/webp" fetchpriority="high">
+<script defer src="../../shared/vendor/phaser/phaser.min.js"></script>
 
-<!-- Framework Phaser 3 per il motore isolato -->
-<script src="../../shared/vendor/phaser/phaser.min.js"></script>
-
-<script src="../../shared/js/arcade-api.js?v=20261207"></script>
-<script src="../../shared/js/audio-manager.js"></script>
-<script src="../../shared/js/score-manager.js?v=20261209r"></script>
-<script src="../../shared/js/arcade-game-shell.js"></script>
-
-<link rel="stylesheet" href="../../shared/css/arcade-game.css">
-<link rel="stylesheet" href="game.css?v=6">
+<link rel="stylesheet" href="../../shared/css/arcade-game.css?v=20261211i">
+<link rel="stylesheet" href="game.css?v=20261211l">
 <link rel="stylesheet" href="../../shared/css/arcade-ui.css?v=20261207">
 </head>
 <body>
@@ -32,11 +27,15 @@
     </div>
   </div>
 
-  <div id="canvas-container">
-    <!-- Contenitore di aggancio per Phaser 3 -->
+  <div id="canvas-container" data-punch-layout="portrait" data-punch-cover>
     <div id="pixel-punch-v2">
+      <div id="arcade-boot" class="arcade-boot" role="status">
+        <img id="arcade-boot-cover" src="assets/copertina.webp" alt="" width="1080" height="1747" fetchpriority="high" decoding="async">
+        <span>Caricamento…</span>
+      </div>
       <p id="boot-error" hidden>Pixel Punch non si è caricato. <a href="../../index.html">Torna alla home</a></p>
     </div>
+    <button id="punch-cover-start" type="button" hidden>Inizia <span aria-hidden="true">►</span></button>
   </div>
 
   <div class="control-deck" aria-label="Controlli touch">
@@ -135,6 +134,11 @@
   </div>
 </div>
 
+<script src="../../shared/js/arcade-api.js?v=20261210qa"></script>
+<script src="../../shared/js/audio-manager.js?v=20261211i"></script>
+<script src="../../shared/js/score-manager.js?v=20261210qa"></script>
+<script src="../../shared/js/arcade-game-shell.js?v=20261211i"></script>
+
 <script>
   (() => {
     const input = window.PixelPunchInput = { x: 0, y: 0, running: false };
@@ -189,9 +193,23 @@
     window.addEventListener('blur', () => { resetJoystick(); setRunning(false); });
 
     const action = name => window.dispatchEvent(new CustomEvent('pixelpunch-action', { detail: name }));
-    document.getElementById('btnPauseDeck').addEventListener('pointerdown', event => {
+    const coverStart = document.getElementById('punch-cover-start');
+    const handleCoverKey = event => {
+      if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+    };
+    coverStart.addEventListener('keydown', handleCoverKey);
+    coverStart.addEventListener('keyup', handleCoverKey);
+    const pauseButton = document.getElementById('btnPauseDeck');
+    pauseButton.addEventListener('pointerdown', event => {
       event.preventDefault();
       action('pause-toggle');
+    });
+    pauseButton.addEventListener('keydown', event => {
+      // Invio deve attivare il pulsante senza avanzare nei menu di Phaser.
+      if (event.key === 'Enter') event.stopPropagation();
+    });
+    pauseButton.addEventListener('click', event => {
+      if (event.detail === 0) action('pause-toggle');
     });
     document.getElementById('btnAttack').addEventListener('pointerdown', event => {
       event.preventDefault();
@@ -237,6 +255,6 @@
 </script>
 
 <!-- CARICA IL NUOVO MOTORE ISOLATO MODIFICATO -->
-<script src="game.js?v=20261209r"></script>
+<script defer src="game.js?v=20261211l"></script>
 </body>
 </html>

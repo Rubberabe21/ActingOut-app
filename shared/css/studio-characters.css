@@ -1,0 +1,29 @@
+.studio-character-preview {
+  position: relative;
+  aspect-ratio: 1 / 1.17;
+  overflow: hidden;
+}
+
+.studio-character-frame {
+  position: absolute;
+  left: 50%;
+  bottom: var(--studio-frame-bottom);
+  width: var(--studio-frame-width);
+  height: var(--studio-frame-height);
+  aspect-ratio: 1;
+  overflow: hidden;
+  transform: translateX(var(--studio-pose-center, -53.55%));
+}
+
+.studio-character-frame img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 500.7335%;
+  max-width: none;
+  height: 100%;
+}
+
+.studio-character-frame img.pose-loading {
+  visibility: hidden;
+}

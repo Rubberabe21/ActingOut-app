@@ -8,6 +8,6 @@
   "scope": "./",
   "description": "L'arcade di Acting Out",
   "icons": [
-    { "src": "assets/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }

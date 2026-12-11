@@ -2,20 +2,38 @@
 <html lang="it" style="--arcade-edge-color: #0b1821">
 <head>
 <meta charset="UTF-8">
+<script>
+(() => {
+  const aliases = [
+    'http://arcade.actingout.it',
+    'http://www.arcade.actingout.it',
+    'https://www.arcade.actingout.it'
+  ];
+  if (!aliases.includes(location.origin)) return;
+
+  const canonical = new URL('https://arcade.actingout.it');
+  canonical.pathname = location.pathname;
+  canonical.search = location.search;
+  canonical.hash = location.hash;
+  location.replace(canonical.href);
+})();
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b1821">
 <title>File Bomber - Agency Arcade</title>
 
-<script src="../../shared/js/arcade-api.js?v=20261207"></script>
-<script src="../../shared/js/audio-manager.js"></script>
-<script src="../../shared/js/score-manager.js?v=20261209r"></script>
-<script src="../../shared/js/arcade-game-shell.js"></script>
+<link rel="icon" href="../../assets/icon-512.png">
+<link rel="preload" as="image" href="assets/copertina.webp" type="image/webp" fetchpriority="high">
+<script defer src="../../shared/js/arcade-api.js?v=20261210qa"></script>
+<script defer src="../../shared/js/audio-manager.js?v=20261211i"></script>
+<script defer src="../../shared/js/score-manager.js?v=20261210qa"></script>
+<script defer src="../../shared/js/arcade-game-shell.js?v=20261211i"></script>
 
-<link rel="stylesheet" href="../../shared/css/arcade-game.css">
+<link rel="stylesheet" href="../../shared/css/arcade-game.css?v=20261211i">
 
-<link rel="stylesheet" href="game.css?v=3">
+<link rel="stylesheet" href="game.css?v=20261211k">
 <link rel="stylesheet" href="../../shared/css/arcade-ui.css?v=20261207">
 </head>
 <body>
@@ -30,7 +48,13 @@
     </div>
   </div>
 
-  <div id="canvas-container">
+  <div id="canvas-container" class="file-cover-active">
+    <div class="file-cover-frame">
+      <img id="arcade-boot-cover" class="file-cover-image" src="assets/copertina.webp" alt="" fetchpriority="high" decoding="async">
+    </div>
+    <div id="arcade-boot" class="arcade-boot" role="status">
+      <span>Caricamento…</span>
+    </div>
     <canvas id="game" aria-label="File Bomber. Usa le frecce o il joystick per muoverti. Premi Spazio o il pulsante Bomba per piazzarla."></canvas>
     <div id="file-fighter-picker" class="file-picker" hidden>
       <section class="file-picker-sheet" aria-labelledby="file-picker-title">
@@ -62,19 +86,6 @@
       </section>
     </div>
   </div>
-  <div id="vsStatus" class="vs-live-status" role="status" aria-atomic="true"></div>
-  <form id="vsJoinForm" class="vs-room-form" hidden>
-    <label for="vsRoomInput">CODICE STANZA</label>
-    <input id="vsRoomInput" class="vs-room-input" type="text" maxlength="4"
-      autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-describedby="vsStatus"
-      placeholder="4 CARATTERI">
-    <p id="vsJoinFeedback" aria-hidden="true"></p>
-    <div class="vs-room-actions">
-      <button id="btnVSJoin" type="submit">ENTRA</button>
-      <button id="btnVSBack" type="button">INDIETRO</button>
-    </div>
-  </form>
-
   <div class="control-deck">
     <div class="joystick-zone" id="joyZone">
       <div class="joystick-knob" id="joyKnob"></div>
@@ -83,7 +94,7 @@
     <button class="opt-btn story-pause-btn" id="btnPauseStory" type="button" hidden>PAUSA</button>
 
     <button class="fire-btn" id="btnBomb" type="button" aria-label="Bomba o conferma">
-      <img src="assets/bomba.png" alt="Bomba" style="width:36px; height:36px; object-fit:contain;" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline';">
+      <img src="assets/bomba.webp" alt="Bomba" style="width:36px; height:36px; object-fit:contain;" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline';">
       <span style="display:none;">💣</span>
     </button>
   </div>
@@ -140,11 +151,11 @@
 
       <div class="info-card" style="border-color:#ff0055;">
         <h4 style="color:#ff0055;">3. POTENZIAMENTI DISPONIBILI</h4>
-        <p><img src="assets/bomba.png" class="icon-inline" alt="Bomba"> <span style="color:#ff0055; font-weight:bold;">Gomma Vettoriale</span>: +1 Bomba simultanea</p>
-        <p><img src="assets/fuoco.png" class="icon-inline" alt="Fuoco"> <span style="color:#ffaa00; font-weight:bold;">Warp Brush</span>: +1 Raggio d'esplosione</p>
-        <p><img src="assets/scarpa.png" class="icon-inline" alt="Scarpa"> <span style="color:#00ffcc; font-weight:bold;">Acceleratore Iterazione</span>: +20% Velocità</p>
-        <p><img src="assets/caffe.png" class="icon-inline" alt="Caffè"> <span style="color:#ffea00; font-weight:bold;">Cache Punti Layers</span>: +300 Punti Extra</p>
-        <p><img src="assets/cuore.png" class="icon-inline" alt="Cuore"> <span style="color:#ff0055; font-weight:bold;">Cuore del Tempo</span>: +1 Vita Extra per rimediare agli errori!</p>
+        <p><img src="assets/bomba.webp" class="icon-inline" alt="Bomba"> <span style="color:#ff0055; font-weight:bold;">Gomma Vettoriale</span>: +1 Bomba simultanea</p>
+        <p><img src="assets/fuoco.webp" class="icon-inline" alt="Fuoco"> <span style="color:#ffaa00; font-weight:bold;">Warp Brush</span>: +1 Raggio d'esplosione</p>
+        <p><img src="assets/scarpa.webp" class="icon-inline" alt="Scarpa"> <span style="color:#00ffcc; font-weight:bold;">Acceleratore Iterazione</span>: +20% Velocità</p>
+        <p><img src="assets/caffe.webp" class="icon-inline" alt="Caffè"> <span style="color:#ffea00; font-weight:bold;">Cache Punti Layers</span>: +300 Punti Extra</p>
+        <p><img src="assets/cuore.webp" class="icon-inline" alt="Cuore"> <span style="color:#ff0055; font-weight:bold;">Cuore del Tempo</span>: +1 Vita Extra per rimediare agli errori!</p>
       </div>
 
       <button class="close-modal-btn" id="btnCloseRules">◄ TORNA ALLE OPZIONI</button>
@@ -175,6 +186,6 @@
   </div>
 </div>
 
-<script src="game.js?v=20261209r"></script>
+<script defer src="game.js?v=20261211k"></script>
 </body>
 </html>

@@ -95,28 +95,83 @@ html, body {
 }
 
 #wrapper #canvas-container {
-  width: min(100%, calc(100svh - 182px));
+  --punch-stage-room: calc(100svh - 174px - max(4px, env(safe-area-inset-top)) - max(4px, env(safe-area-inset-bottom)));
+  --punch-portrait-reserve: 24px;
+  --punch-footer-space: 0px;
+  display: block;
+  width: min(100%, var(--punch-stage-room));
   min-width: 0;
   height: auto;
-  aspect-ratio: 1;
   flex: none;
   margin: 0;
 }
 
+#wrapper #canvas-container[data-punch-layout="portrait"] {
+  width: min(100%, calc((var(--punch-stage-room) - var(--punch-footer-space) - var(--punch-portrait-reserve)) * 0.6183575));
+}
+
+#wrapper #canvas-container[data-punch-layout="selection"] {
+  --punch-selection-room: calc(var(--punch-stage-room) - var(--punch-portrait-reserve));
+  width: min(100%, calc(var(--punch-selection-room) * 0.9));
+  height: var(--punch-selection-room);
+}
+
+#wrapper #canvas-container[data-punch-cover] {
+  --punch-footer-space: 54px;
+  padding-bottom: var(--punch-footer-space);
+}
+
+#pixel-punch-v2 #arcade-boot { overflow: visible; }
+#pixel-punch-v2 #arcade-boot img { object-fit: fill; border-radius: inherit; }
+#pixel-punch-v2 #arcade-boot span {
+  position: absolute;
+  top: calc(100% + 8px);
+  white-space: nowrap;
+}
+
+#punch-cover-start {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  z-index: 1;
+  width: min(74%, 258px);
+  min-height: 44px;
+  padding: 4px 12px;
+  transform: translateX(-50%);
+  border: 2px solid var(--punch-cream);
+  border-radius: 3px;
+  background: var(--punch-accent);
+  color: var(--punch-ink);
+  box-shadow: 3px 3px var(--punch-shadow);
+  font: 800 24px/1 var(--punch-display);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
 #pixel-punch-v2 {
+  position: relative;
   width: 100%;
-  height: 100%;
+  height: auto;
+  aspect-ratio: 1;
   min-width: 0;
   display: grid;
   place-items: center;
+  border-radius: 3px;
 }
 
+[data-punch-layout="portrait"] #pixel-punch-v2 { aspect-ratio: 512 / 828; }
+[data-punch-layout="selection"] #pixel-punch-v2 { height: 100%; aspect-ratio: auto; }
+
 #pixel-punch-v2 canvas {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   display: block;
   max-width: 100%;
   max-height: 100%;
-  aspect-ratio: 1;
   object-fit: contain;
+  margin: 0 !important;
+  transform: translate(-50%, -50%);
   box-shadow: 0 0 0 1px var(--punch-line);
   border-radius: 3px;
   background: var(--punch-ink);
@@ -286,10 +341,10 @@ html, body {
 @media (orientation: landscape) and (max-height: 540px) {
   body #wrapper { width: min(100vw, 840px); }
   #wrapper #canvas-container {
+    --punch-stage-room: calc(100svh - 62px);
+    --punch-portrait-reserve: 0px;
     justify-self: center;
     align-self: center;
-    width: min(100%, calc(100svh - 62px));
-    height: auto;
   }
 
   #wrapper .control-deck {

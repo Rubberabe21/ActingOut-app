@@ -9,11 +9,8 @@
   function savePixelPunchScore({ score, scoreRun }) {
     if (score <= 0 && !scoreRun.storyCompleted) return Promise.resolve();
     if (!scoreRun.task) {
-      scoreRun.task = Promise.resolve().then(() => {
-        scoreRun.eventId ??= ArcadeApi.createEventId?.() || crypto.randomUUID();
-        return ArcadeScoreManager.saveGameScore({
-          gameKey: 'pixelPunch', score, storyCompleted: scoreRun.storyCompleted === true, eventId: scoreRun.eventId
-        });
+      scoreRun.task = ArcadeScoreManager.saveGameScore({
+        gameKey: 'pixelPunch', score, storyCompleted: scoreRun.storyCompleted === true, run: scoreRun
       }).catch(error => {
         scoreRun.task = null;
         throw error;
@@ -77,6 +74,7 @@
   }
 
   if (!window.Phaser) {
+    document.getElementById('arcade-boot')?.remove();
     const error = document.getElementById('boot-error');
     if (error) error.hidden = false;
     return;
@@ -84,6 +82,14 @@
 
   const W = 512;
   const H = 512;
+  const MENU_H = Math.round(W * 1747 / 1080);
+  const MENU_BUTTON_Y = MENU_H - 61;
+  const MENU_BUTTON_HEIGHT = 84;
+  const COVER_FALLBACK_FOOTER = 78;
+  const canvasContainer = document.getElementById('canvas-container');
+  const coverImage = document.getElementById('arcade-boot-cover');
+  const coverStart = document.getElementById('punch-cover-start');
+  const menuY = y => Math.round(y * MENU_H / H);
   const PUNCH_STYLE = {
     ink: 0x111e19,
     inkHex: '#111e19',
@@ -129,11 +135,35 @@
     scene.events.once('shutdown', () => window.removeEventListener('pixelpunch-action', scene.actionHandler));
   }
 
-  function punchBackdrop(scene) {
+  function selectionHeight() {
+    const { width, height } = canvasContainer.getBoundingClientRect();
+    return width > 0 && height > 0 ? Math.round(W * height / width) : MENU_H;
+  }
+
+  function setPresentation(scene, height, showCover = false, layout = height === H ? 'square' : 'portrait') {
+    const hasCoverFooter = showCover && !!coverStart;
+    const layoutChanged = canvasContainer.dataset.punchLayout !== layout
+      || canvasContainer.hasAttribute('data-punch-cover') !== hasCoverFooter;
+    if (layoutChanged) {
+      canvasContainer.dataset.punchLayout = layout;
+      canvasContainer.toggleAttribute('data-punch-cover', hasCoverFooter);
+    }
+
+    if (layout === 'selection') height = selectionHeight();
+    const { scale } = scene;
+    if (layoutChanged || scale.height !== height) scale.getParentBounds();
+    if (scale.height !== height) scale.setGameSize(W, height);
+    else if (layoutChanged) scale.refresh();
+    const camera = scene.cameras.main;
+    if (camera.height !== height) camera.setViewport(0, 0, W, height);
+    return height;
+  }
+
+  function punchBackdrop(scene, height = MENU_H) {
     const art = scene.add.graphics();
-    art.fillStyle(PUNCH_STYLE.ink).fillRect(0, 0, W, H);
-    art.fillStyle(0x233d30).fillTriangle(244, 0, W, 0, W, 171);
-    art.fillStyle(0x292034).fillTriangle(0, 359, 0, H, 248, H);
+    art.fillStyle(PUNCH_STYLE.ink).fillRect(0, 0, W, height);
+    art.fillStyle(0x233d30).fillTriangle(244, 0, W, 0, W, Math.round(height * 171 / H));
+    art.fillStyle(0x292034).fillTriangle(0, Math.round(height * 359 / H), 0, height, 248, height);
     art.fillStyle(PUNCH_STYLE.accent, .20);
     for (let x = 340; x < W; x += 13) {
       for (let y = 9; y < (x - 239) / 1.65; y += 13) art.fillCircle(x, y, 2);
@@ -194,7 +224,8 @@
 
   const PLAYERS = [
     { 
-      key: 'cristina', file: 'cri.png', label: 'CRISTINA', select: 'cri_select.png', color: 0xff3e91,
+      key: 'cristina', file: 'cri.webp', label: 'CRISTINA', select: 'cri_select.webp', color: 0xff3e91,
+      portraitBounds: [91, 12, 286, 232],
       role: 'THE FIXER',
       bio: 'Focalizzata sulla velocità. Sfreccia tra i nemici e ricarica le speciali a tempo record.',
       bonus: '⚡ +20% Velocità di movimento\n⏱️ -20% Ricarica Speciale', 
@@ -202,7 +233,8 @@
       speedMult: 1.20, dmgMult: 0.85, dmgTakenMult: 1.0, cdMult: 0.80, healMult: 1.0 
     },
     { 
-      key: 'iris', file: 'iris.png', label: 'IRIS', select: 'iris_select.png', color: 0x39dfff,
+      key: 'iris', file: 'iris.webp', label: 'IRIS', select: 'iris_select.webp', color: 0x39dfff,
+      portraitBounds: [87, 12, 293, 239],
       role: 'PROMPT PADAWAN',
       bio: 'Potenza pura. Assorbe i colpi senza piegarsi e infligge danni devastanti.',
       bonus: '🥊 +25% Danno Attacco Base\n🛡️ -20% Danni Subiti', 
@@ -210,7 +242,8 @@
       speedMult: 0.85, dmgMult: 1.25, dmgTakenMult: 0.80, cdMult: 1.0, healMult: 1.0 
     },
     { 
-      key: 'rache', file: 'rache.png', label: 'RACHELE', select: 'rache_select.png', color: 0xffd43b,
+      key: 'rache', file: 'rache.webp', label: 'RACHELE', select: 'rache_select.webp', color: 0xffd43b,
+      portraitBounds: [87, 15, 292, 236],
       role: 'WORK MACHINE',
       bio: 'Maestra del recupero. Resiste alla pressione grazie a cure potenziate e speciali frequenti.',
       bonus: '🍕 +50% Recupero salute\n⚡ +20% Danno Base · +15% Velocità\n⏱️ −30% Ricarica Speciale',
@@ -224,11 +257,11 @@
   }
 
   const ENEMY_FILES = [
-    '1_stagista.png', '2_manager.png', '3_copywriter.png', '4_designer.png',
-    '5_influencer.png', '6_fonico.png', '7_cavi.png', '8_stylist.png',
-    '9_rider.png', '10_monopattino.png', '11_turisti.png', '12_controllore.png',
-    '13_guardia.png', '14_avvocato.png', '15_hr.png', '16_account.png',
-    '17_consulente.png', '18_investor.png', '19_techbro.png', '20_brand.png'
+    '1_stagista.webp', '2_manager.webp', '3_copywriter.webp', '4_designer.webp',
+    '5_influencer.webp', '6_fonico.webp', '7_cavi.webp', '8_stylist.webp',
+    '9_rider.webp', '10_monopattino.webp', '11_turisti.webp', '12_controllore.webp',
+    '13_guardia.webp', '14_avvocato.webp', '15_hr.webp', '16_account.webp',
+    '17_consulente.webp', '18_investor.webp', '19_techbro.webp', '20_brand.webp'
   ];
   const ENEMY_DOSSIERS = [
     [
@@ -262,7 +295,7 @@
       { name: 'BRAND GUARDIAN', text: 'Boccia ogni idea che non usa esattamente il tono di voce del manuale.' }
     ]
   ];
-  const BOSS_FILES = ['21_boss_creative.png', '22_boss_regista.png', '23_boss_tassista.png', '24_boss_client.png', '25_boss_ceo.png'];
+  const BOSS_FILES = ['21_boss_creative.webp', '22_boss_regista.webp', '23_boss_tassista.webp', '24_boss_client.webp', '25_boss_ceo.webp'];
   const BOSS_NAMES = ['IL CREATIVO', 'LA REGISTA VIP', 'IL TAXISTA ARRABBIATO', 'LADY DOWNSIZE', 'IL CEO'];
   const ARENA_X = [900, 1900, 2900, 3900, 4900, 5900].map(x => x * BACKGROUND_SCALE);
   const BOSS_ARENA_INDEX = ARENA_X.length - 1;
@@ -298,26 +331,26 @@
     ['acqua', 'cestino'], ['tavolo', 'vaso']
   ];
   const PICKUPS = [
-    ['pennetta_littlepoint.png', 'ssd_midpoint.png', 'tavoletta_bigpoint.png'],
-    ['ciak_littlepoint.png', 'roll_midpoint.png', 'oscar_bigpoint.png'],
-    ['gtt_littlepoint.png', 'portafoglio_midpoint.png', 'mole_bigpoint.png'],
-    ['USB_littlepoint.png', 'memory_midpoint.png', 'hd_bigpoint.png'],
-    ['orologio_littlepoint.png', 'soldi_midpoint.png', 'contratto_bigpoint.png']
+    ['pennetta_littlepoint.webp', 'ssd_midpoint.webp', 'tavoletta_bigpoint.webp'],
+    ['ciak_littlepoint.webp', 'roll_midpoint.webp', 'oscar_bigpoint.webp'],
+    ['gtt_littlepoint.webp', 'portafoglio_midpoint.webp', 'mole_bigpoint.webp'],
+    ['USB_littlepoint.webp', 'memory_midpoint.webp', 'hd_bigpoint.webp'],
+    ['orologio_littlepoint.webp', 'soldi_midpoint.webp', 'contratto_bigpoint.webp']
   ];
   const LIVES = [
-    ['coffe_littlelife.png', 'sandwich_biglife.png'], ['lattina_littlelife.png', 'pizza_biglife.png'],
-    ['gelato_littlelife.png', 'toast_biglife.png'], ['water_littlelife.png', 'sushi_biglife.png'],
-    ['wine_littlelife.png', 'dolci_biglife.png']
+    ['coffe_littlelife.webp', 'sandwich_biglife.webp'], ['lattina_littlelife.webp', 'pizza_biglife.webp'],
+    ['gelato_littlelife.webp', 'toast_biglife.webp'], ['water_littlelife.webp', 'sushi_biglife.webp'],
+    ['wine_littlelife.webp', 'dolci_biglife.webp']
   ];
 
   const POWERUPS = [
-    { key: 'coffee', file: 'caffedoppio.png', name: 'CAFFÈ DOPPIO', unlock: 1, duration: 15000, price: 700, shopDescription: '+20% velocità. Recuperi prima dopo ogni pugno.' },
-    { key: 'vip', file: 'Passvip.png', name: 'PASS VIP', unlock: 1, duration: 10000, price: 900, shopDescription: 'Subisci il 35% di danni in meno.' },
-    { key: 'supercharge', file: 'supercarica.png', name: 'SUPER CARICA', unlock: 1, duration: 10000, price: 850, shopDescription: 'Speciale subito pronta. Ricarica più breve del 35%.' },
-    { key: 'doubleDamage', file: 'dannix2.png', name: 'DANNI ×2', shopName: 'DANNI +35%', unlock: 1, duration: 10000, price: 900, shopDescription: 'Infliggi il 35% di danni in più.' },
-    { key: 'vampire', file: 'vampiro.png', name: 'VAMPIRO', unlock: 2, duration: 15000, price: 800, shopDescription: 'Recuperi 5 HP per ogni nemico sconfitto.' },
-    { key: 'wave', file: 'onda.png', name: 'ONDA COMBO', unlock: 3, duration: 15000, price: 850, shopDescription: 'Il terzo pugno libera un’onda e ha il 25% di portata in più.' },
-    { key: 'poison', file: 'veleno.png', name: 'VELENO', unlock: 4, duration: 15000, price: 950, shopDescription: 'I nemici colpiti perdono l’1% degli HP massimi al secondo (min. 1 HP).' }
+    { key: 'coffee', file: 'caffedoppio.webp', name: 'CAFFÈ DOPPIO', unlock: 1, duration: 15000, price: 700, shopDescription: '+20% velocità. Recuperi prima dopo ogni pugno.' },
+    { key: 'vip', file: 'Passvip.webp', name: 'PASS VIP', unlock: 1, duration: 10000, price: 900, shopDescription: 'Subisci il 35% di danni in meno.' },
+    { key: 'supercharge', file: 'supercarica.webp', name: 'SUPER CARICA', unlock: 1, duration: 10000, price: 850, shopDescription: 'Speciale subito pronta. Ricarica più breve del 35%.' },
+    { key: 'doubleDamage', file: 'dannix2.webp', name: 'DANNI ×2', shopName: 'DANNI +35%', unlock: 1, duration: 10000, price: 900, shopDescription: 'Infliggi il 35% di danni in più.' },
+    { key: 'vampire', file: 'vampiro.webp', name: 'VAMPIRO', unlock: 2, duration: 15000, price: 800, shopDescription: 'Recuperi 5 HP per ogni nemico sconfitto.' },
+    { key: 'wave', file: 'onda.webp', name: 'ONDA COMBO', unlock: 3, duration: 15000, price: 850, shopDescription: 'Il terzo pugno libera un’onda e ha il 25% di portata in più.' },
+    { key: 'poison', file: 'veleno.webp', name: 'VELENO', unlock: 4, duration: 15000, price: 950, shopDescription: 'I nemici colpiti perdono l’1% degli HP massimi al secondo (min. 1 HP).' }
   ];
 
   function availablePowerups(stage, excludedKey = null) {
@@ -448,13 +481,16 @@
 
     preload() {
       this.load.on('loaderror', file => console.info(`[PixelPunchV2] asset assente, uso fallback: ${file.key}`));
-      this.load.image('cover', 'assets/copertina.png');
-      loadImage(this, 'select_text', 'selezionepersonaggi/select_text.png');
+      if (!coverImage?.complete) this.load.image('cover', 'assets/copertina.webp');
+      loadImage(this, 'select_text', 'selezionepersonaggi/select_text.webp');
       PLAYERS.forEach(p => loadImage(this, `${p.key}_select`, `selezionepersonaggi/${p.select}`));
     }
 
     create() {
-      ensureImage(this, 'cover', W, H, 0x341052);
+      if (coverImage?.naturalWidth && !this.textures.exists('cover')) {
+        this.textures.addImage('cover', coverImage);
+      }
+      ensureImage(this, 'cover', W, MENU_H, 0x341052);
       ensureImage(this, 'select_text', 300, 66, 0x7d1dff);
       PLAYERS.forEach(p => ensureImage(this, `${p.key}_select`, 104, 190, p.color));
       this.cameras.main.setBackgroundColor(PUNCH_STYLE.inkHex);
@@ -462,8 +498,22 @@
       this.pageObjects = this.add.container();
       
       this.actionHandler = event => this.handleAction(event.detail);
+      const coverAction = () => this.advance();
       window.addEventListener('pixelpunch-action', this.actionHandler);
-      this.events.once('shutdown', () => window.removeEventListener('pixelpunch-action', this.actionHandler));
+      coverStart?.addEventListener('click', coverAction);
+      const selectionObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+        if (this.page === 'select' && selectionHeight() !== this.scale.height) {
+          this.showSelection(this.charSelectIndex, false);
+        }
+      }) : null;
+      selectionObserver?.observe(canvasContainer);
+      this.events.once('shutdown', () => {
+        window.removeEventListener('pixelpunch-action', this.actionHandler);
+        coverStart?.removeEventListener('click', coverAction);
+        selectionObserver?.disconnect();
+        if (coverStart) coverStart.hidden = true;
+        this.coverArt = null;
+      });
       
       this.input.keyboard.on('keydown-SPACE', () => this.advance());
       this.input.keyboard.on('keydown-ENTER', () => this.advance());
@@ -477,51 +527,58 @@
       if (requestedPage === 'story') this.showStory(0);
       else if (requestedPage === 'rules') this.showRules();
       else this.showCover();
+      this.game.events.once(Phaser.Core.Events.POST_RENDER, () => ArcadeGameShell.finishBoot?.());
     }
 
     clearPage() {
       this.pageObjects.removeAll(true);
+      this.coverArt = null;
+      if (coverStart) coverStart.hidden = true;
     }
     
     addTitle(title) {
-      this.pageObjects.add(punchRibbon(this, W / 2, 38, title, W - 90));
+      this.pageObjects.add(punchRibbon(this, W / 2, menuY(38), title, W - 90));
     }
 
     addContinue(label) {
-      this.pageObjects.add(punchButton(this, W / 2, H - 37, W - 48, 64, label, () => this.advance()));
+      this.pageObjects.add(punchButton(this, W / 2, MENU_BUTTON_Y, W - 48, MENU_BUTTON_HEIGHT, label, () => this.advance()));
     }
 
     showCover() {
       this.page = 'cover';
       this.clearPage();
-      const cover = this.add.image(W / 2, H / 2, 'cover');
-      cover.setScale(Math.max(W / cover.width, H / cover.height));
-      this.pageObjects.add([
-        cover,
-        punchButton(this, W / 2, H - 70, 258, 58, 'INIZIA ►', () => this.advance(), false, 32)
-      ]);
+      setPresentation(this, coverStart ? MENU_H : MENU_H + COVER_FALLBACK_FOOTER, true);
+      this.coverArt = fitImage(this.add.image(W / 2, MENU_H / 2, 'cover'), W, MENU_H);
+      this.pageObjects.add(this.coverArt);
+      if (coverStart) {
+        coverStart.hidden = false;
+      } else {
+        this.pageObjects.add(punchButton(this, W / 2, MENU_H + COVER_FALLBACK_FOOTER / 2, 258, 56, 'INIZIA ►', () => this.advance()));
+      }
     }
 
     showStory(index = 0) {
       this.page = 'story';
       this.storyPageIndex = index;
       this.clearPage();
+      setPresentation(this, MENU_H);
       playSfx('../../assets/audio/sfx_select.mp3');
 
       const s = STORY_PAGES[this.storyPageIndex];
       this.pageObjects.add(punchBackdrop(this));
       this.addTitle(s.title);
-      const panel = punchPanel(this, W / 2, 253, W - 48, 345);
-      const subtitle = punchTitle(this, 44, 104, s.subtitle, 28, { color: PUNCH_STYLE.accentHex });
-      const copy = punchText(this, 44, 156, s.text, 22, { lineSpacing: 4, wordWrap: { width: W - 88 } });
-      const pageIndicator = punchTitle(this, W - 44, 392, `PAGINA ${this.storyPageIndex + 1} DI ${STORY_PAGES.length}`, 19, { color: PUNCH_STYLE.gold }).setOrigin(1, .5);
+      const panel = punchPanel(this, W / 2, menuY(253), W - 48, menuY(345));
+      const subtitle = punchTitle(this, 44, menuY(104), s.subtitle, 30, { color: PUNCH_STYLE.accentHex });
+      const copy = punchText(this, 44, menuY(144), s.text, 25, { lineSpacing: 7, wordWrap: { width: W - 88 } });
+      const pageIndicator = punchTitle(this, W - 44, menuY(392), `PAGINA ${this.storyPageIndex + 1} DI ${STORY_PAGES.length}`, 21, { color: PUNCH_STYLE.gold }).setOrigin(1, .5);
       this.pageObjects.add([panel, subtitle, copy, pageIndicator]);
       this.addContinue(this.storyPageIndex < STORY_PAGES.length - 1 ? 'PAGINA SUCCESSIVA ►' : 'REGOLE DI GIOCO ►');
     }
 
     showRules() {
       this.page = 'rules'; 
-      this.clearPage(); 
+      this.clearPage();
+      setPresentation(this, MENU_H);
       playSfx('../../assets/audio/sfx_select.mp3');
       this.pageObjects.add(punchBackdrop(this));
       this.addTitle('REGOLE DI GIOCO');
@@ -569,9 +626,10 @@
       ];
 
       cardsData.forEach((item, i) => {
-        const y = 107 + i * 69;
-        const box = punchPanel(this, W / 2, y, W - 44, 60);
-        const bar = this.add.rectangle(25, y, 6, 60, item.color);
+        const y = menuY(107 + i * 69);
+        const cardHeight = menuY(60);
+        const box = punchPanel(this, W / 2, y, W - 44, cardHeight);
+        const bar = this.add.rectangle(25, y, 6, cardHeight, item.color);
 
         this.pageObjects.add([box, bar]);
 
@@ -586,8 +644,8 @@
           this.pageObjects.add([btn, txt]);
         }
 
-        const title = punchTitle(this, 103, y - 24, item.title, 21, { color: item.colorHex });
-        const copy = punchText(this, 103, y + 1, item.action, 16, { wordWrap: { width: W - 135 } });
+        const title = punchTitle(this, 103, y - 29, item.title, 23, { color: item.colorHex });
+        const copy = punchText(this, 103, y + 1, item.action, 19, { wordWrap: { width: W - 135 } });
 
         this.pageObjects.add([title, copy]);
       });
@@ -595,38 +653,64 @@
       this.addContinue('SCEGLI LA TUA PRODUCER ►');
     }
 
-    showSelection(charIndex = 0) {
+    showSelection(charIndex = 0, withSound = true) {
       this.page = 'select';
       this.charSelectIndex = (charIndex + PLAYERS.length) % PLAYERS.length;
       this.clearPage();
-      playSfx('../../assets/audio/sfx_select.mp3');
+      const height = setPresentation(this, MENU_H, false, 'selection');
+      if (withSound) playSfx('../../assets/audio/sfx_select.mp3');
 
       const p = PLAYERS[this.charSelectIndex];
-      const backdrop = punchBackdrop(this);
-      const header = punchRibbon(this, 196, 39, 'SCEGLI LA TUA PRODUCER', 342, 31);
-      const counter = punchTitle(this, W - 24, 39, `${this.charSelectIndex + 1} / ${PLAYERS.length}`, 23, { color: PUNCH_STYLE.gold }).setOrigin(1, .5);
-      const portraitPanel = punchPanel(this, 132, 220, 216, 298, 0x361b46, p.color);
-      const portrait = fitImage(this.add.image(132, 208, `${p.key}_select`), 218, 300).setOrigin(.5);
-      const infoPanel = punchPanel(this, 371, 251, 232, 358);
-      const nameText = punchTitle(this, 270, 87, p.label, 34);
-      const roleText = punchText(this, 270, 128, p.role, 16, { color: PUNCH_STYLE.gold, wordWrap: { width: 202 } });
-      const divider = this.add.rectangle(371, 166, 202, 2, PUNCH_STYLE.frame);
-      const bonusTitle = punchTitle(this, 270, 179, '▲ BONUS', 22, { color: PUNCH_STYLE.mint });
-      const bonusDetail = punchText(this, 270, 209, p.bonus, 17, { lineSpacing: 6, wordWrap: { width: 202 } });
-      const malusY = Math.max(311, bonusDetail.y + bonusDetail.height + 12);
-      const malusTitle = punchTitle(this, 270, malusY, '▼ MALUS', 22, { color: '#ff9aca' });
-      const malusDetail = punchText(this, 270, malusY + 28, p.malus, 17, { lineSpacing: 5, wordWrap: { width: 202 } });
-      const prevBtn = punchButton(this, 63, 396, 80, 74, '‹', () => this.navigateChar(-1), true, 40);
-      const nextBtn = punchButton(this, 201, 396, 80, 74, '›', () => this.navigateChar(1), true, 40);
-      const dots = PLAYERS.map((_, i) => this.add.circle(132 + (i - 1) * 13, 396, 4,
-        i === this.charSelectIndex ? PUNCH_STYLE.accent : PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.accent));
-      const selectBtn = punchButton(this, W / 2, 472, W - 48, 62, `GIOCA CON ${p.label}  ►`, () => this.advance(), false, 29);
+      const inset = 16;
+      const panelWidth = W - 2 * inset;
+      const heroTop = 73;
+      const traitHeight = 200;
+      const buttonHeight = 60;
+      const buttonY = height - inset - buttonHeight / 2;
+      const traitsTop = buttonY - buttonHeight / 2 - 12 - traitHeight;
+      const heroBottom = traitsTop - 12;
+      const artTop = heroTop + 51;
+      const artHeight = heroBottom - artTop - 13;
+      const artY = artTop + artHeight / 2;
 
-      this.pageObjects.add([
-        backdrop, header, counter, portraitPanel, portrait, infoPanel,
-        nameText, roleText, divider, bonusTitle, bonusDetail,
-        malusTitle, malusDetail, prevBtn, nextBtn, ...dots, selectBtn
-      ]);
+      const backdrop = punchBackdrop(this, height);
+      const header = punchRibbon(this, 206, 34, 'SCEGLI LA TUA PRODUCER', 380, 32);
+      const counter = punchTitle(this, W - inset, 34, `${this.charSelectIndex + 1} / ${PLAYERS.length}`, 24,
+        { color: PUNCH_STYLE.gold }).setOrigin(1, .5);
+      const portraitPanel = punchPanel(this, W / 2, (heroTop + heroBottom) / 2, panelWidth, heroBottom - heroTop, 0x291e34, p.color);
+      const nameText = punchTitle(this, inset + 16, heroTop + 9, p.label, 35);
+      const roleText = punchTitle(this, W - inset - 16, heroTop + 28, p.role, 21,
+        { color: PUNCH_STYLE.gold }).setOrigin(1, .5);
+
+      const portrait = this.add.image(W / 2, artY, `${p.key}_select`);
+      const [x, y, width, artSourceHeight] = p.portraitBounds;
+      if (portrait.width >= x + width && portrait.height >= y + artSourceHeight) {
+        portrait.setOrigin((x + width / 2) / portrait.width, (y + artSourceHeight / 2) / portrait.height);
+        portrait.setScale(Math.min(300 / width, artHeight / artSourceHeight));
+      } else {
+        fitImage(portrait, 300, artHeight);
+      }
+
+      const prevBtn = punchButton(this, inset + 44, artY, 72, 66, '‹', () => this.navigateChar(-1), true, 40);
+      const nextBtn = punchButton(this, W - inset - 44, artY, 72, 66, '›', () => this.navigateChar(1), true, 40);
+      this.pageObjects.add([backdrop, header, counter, portraitPanel, nameText, roleText, portrait, prevBtn, nextBtn]);
+
+      const gap = 12;
+      const traitWidth = (panelWidth - gap) / 2;
+      [
+        { title: '▲ BONUS', detail: p.bonus, color: PUNCH_STYLE.mint },
+        { title: '▼ MALUS', detail: p.malus, color: '#ff9aca' }
+      ].forEach(({ title, detail, color }, index) => {
+        const left = inset + index * (traitWidth + gap);
+        this.pageObjects.add([
+          punchPanel(this, left + traitWidth / 2, traitsTop + traitHeight / 2, traitWidth, traitHeight),
+          punchTitle(this, left + 14, traitsTop + 11, title, 26, { color }),
+          punchText(this, left + 14, traitsTop + 49, detail, 20, { lineSpacing: 3, wordWrap: { width: traitWidth - 28 } })
+        ]);
+      });
+
+      this.pageObjects.add(punchButton(this, W / 2, buttonY, panelWidth, buttonHeight,
+        `GIOCA CON ${p.label}  ►`, () => this.advance(), false, 29));
     }
 
     navigateChar(dir) {
@@ -666,19 +750,20 @@
       this.character = data.character || 'cristina';
       this.stage = Phaser.Math.Clamp(data.stage || 1, 1, 5);
       this.score = data.score || 0;
-      this.scoreRun = data.scoreRun ?? {};
+      this.scoreRun = data.scoreRun ?? ArcadeScoreManager.createScoreRun();
       this.navigationTask = null;
     }
 
     create() {
+      setPresentation(this, MENU_H);
       const story = SCENARIO_STORIES[this.stage - 1];
       punchBackdrop(this);
-      punchTitle(this, W / 2, 51, `SCENARIO ${this.stage} DI 5`, 26, { color: PUNCH_STYLE.gold }).setOrigin(.5);
-      punchRibbon(this, W / 2, 114, story.title, W - 76, 37);
-      punchPanel(this, W / 2, 289, W - 48, 239);
-      punchTitle(this, 45, 193, story.subtitle, 29, { color: PUNCH_STYLE.accentHex });
-      punchText(this, 45, 235, story.text, 21, { lineSpacing: 6, wordWrap: { width: W - 90 } });
-      punchButton(this, W / 2, H - 44, W - 48, 62, 'INIZIA ►', () => this.startScenario());
+      punchTitle(this, W / 2, menuY(51), `SCENARIO ${this.stage} DI 5`, 26, { color: PUNCH_STYLE.gold }).setOrigin(.5);
+      punchRibbon(this, W / 2, menuY(114), story.title, W - 76, 37);
+      punchPanel(this, W / 2, menuY(289), W - 48, menuY(239));
+      punchTitle(this, 45, menuY(193), story.subtitle, 29, { color: PUNCH_STYLE.accentHex });
+      punchText(this, 45, menuY(235), story.text, 24, { lineSpacing: 8, wordWrap: { width: W - 90 } });
+      punchButton(this, W / 2, MENU_BUTTON_Y, W - 48, MENU_BUTTON_HEIGHT, 'INIZIA ►', () => this.startScenario());
       this.started = false;
       bindIntermissionActions(this, action => {
         if (action === 'attack' || action === 'special') this.startScenario();
@@ -721,33 +806,35 @@
     }
 
     create() {
+      setPresentation(this, MENU_H);
       punchBackdrop(this);
-      punchRibbon(this, W / 2, 38, 'POWER SHOP', W - 108);
-      punchTitle(this, W / 2, 83, `SCENARIO ${this.stage}  •  CREDITI ★ ${this.score}`, 24, { color: PUNCH_STYLE.gold }).setOrigin(.5);
-      punchText(this, W / 2, 112, 'SCEGLI 1 BOOST PER TUTTO IL LIVELLO', 17).setOrigin(.5);
+      punchRibbon(this, W / 2, menuY(38), 'POWER SHOP', W - 108);
+      punchTitle(this, W / 2, menuY(83), `SCENARIO ${this.stage}  •  CREDITI ★ ${this.score}`, 24, { color: PUNCH_STYLE.gold }).setOrigin(.5);
+      punchText(this, W / 2, menuY(112), 'SCEGLI 1 BOOST PER TUTTO IL LIVELLO', 20).setOrigin(.5);
 
       this.choices = this.offers.map((power, index) => {
         const x = this.offers.length === 1 ? W / 2 : 138 + index * 236;
-        this.add.rectangle(x + 4, 260, 212, 234, PUNCH_STYLE.shadow);
-        const card = this.add.rectangle(x, 256, 212, 234, PUNCH_STYLE.panel)
+        this.add.rectangle(x + 4, menuY(256) + 4, 212, menuY(234), PUNCH_STYLE.shadow);
+        const card = this.add.rectangle(x, menuY(256), 212, menuY(234), PUNCH_STYLE.panel)
           .setInteractive({ useHandCursor: true });
         card.on('pointerdown', () => this.confirmChoice(index));
 
-        punchTitle(this, x, 161, power.shopName || power.name, 24).setOrigin(.5);
-        this.add.rectangle(x, 217, 72, 72, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
-        this.add.image(x, 217, `shop_power_${power.key}`).setDisplaySize(64, 64);
-        punchText(this, x, 295, power.shopDescription, 17, {
+        punchTitle(this, x, menuY(161), power.shopName || power.name, 24).setOrigin(.5);
+        this.add.rectangle(x, menuY(217), 72, 72, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
+        this.add.image(x, menuY(217), `shop_power_${power.key}`).setDisplaySize(64, 64);
+        punchText(this, x, menuY(295), power.shopDescription, 21, {
           align: 'center', lineSpacing: 2, wordWrap: { width: 186 }
         }).setOrigin(.5);
-        this.add.rectangle(x, 350, 190, 31, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
-        punchTitle(this, x, 350, `COMPRA  ★ ${getShopPrice(power, this.stage)}`, 23, { color: PUNCH_STYLE.gold }).setOrigin(.5);
+        this.add.rectangle(x, menuY(350), 190, 36, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
+        punchTitle(this, x, menuY(350), `COMPRA  ★ ${getShopPrice(power, this.stage)}`, 23, { color: PUNCH_STYLE.gold }).setOrigin(.5);
         return card;
       });
 
-      const skip = punchButton(this, W / 2, 425, W - 64, 52, 'SALTA ►', () => this.confirmChoice(this.offers.length), true, 28);
+      const skip = punchButton(this, W / 2, MENU_BUTTON_Y - 36, W - 64, MENU_BUTTON_HEIGHT - 8,
+        'SALTA ►', () => this.confirmChoice(this.offers.length), true, 28);
       this.choices.push(skip.getAt(1));
       this.showSelection();
-      punchText(this, W / 2, 479, 'TOCCA UN BOOST PER ACQUISTARLO', 18).setOrigin(.5);
+      punchText(this, W / 2, MENU_H - 26, 'TOCCA UN BOOST PER ACQUISTARLO', 20).setOrigin(.5);
 
       bindIntermissionActions(this, action => {
         if (action === 'attack') this.confirmChoice(this.selectedIndex);
@@ -827,24 +914,26 @@
     }
 
     create() {
+      setPresentation(this, MENU_H);
       const dossier = ENEMY_DOSSIERS[this.stage - 1];
       punchBackdrop(this);
-      punchRibbon(this, W / 2, 30, 'DOSSIER MINACCE', W - 96, 29, true);
-      punchTitle(this, W / 2, 63, `SCENARIO ${this.stage} — NEMICI AVVISTATI`, 20, { color: PUNCH_STYLE.gold }).setOrigin(.5);
+      punchRibbon(this, W / 2, menuY(30), 'DOSSIER MINACCE', W - 96, 29, true);
+      punchTitle(this, W / 2, menuY(63), `SCENARIO ${this.stage} — NEMICI AVVISTATI`, 23, { color: PUNCH_STYLE.gold }).setOrigin(.5);
 
       dossier.forEach((enemyInfo, index) => {
-        const y = 116 + index * 90;
+        const y = menuY(116 + index * 90);
+        const cardHeight = menuY(76);
         const spriteKey = `brief_enemy_${(this.stage - 1) * 4 + index}`;
-        punchPanel(this, W / 2, y, W - 48, 76);
-        this.add.rectangle(25, y, 5, 76, index % 2 ? PUNCH_STYLE.frame : PUNCH_STYLE.pink);
+        punchPanel(this, W / 2, y, W - 48, cardHeight);
+        this.add.rectangle(25, y, 5, cardHeight, index % 2 ? PUNCH_STYLE.frame : PUNCH_STYLE.pink);
         this.add.rectangle(65, y, 62, 62, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
         ensureActorSheet(this, spriteKey, 12, 0xd13757 + (index + 1) * 1600);
         this.add.sprite(65, y, spriteKey, 0).setDisplaySize(70, 70);
-        punchTitle(this, 107, y - 32, enemyInfo.name, 23, { color: '#ff9aca' });
-        punchText(this, 107, y - 4, enemyInfo.text, 17, { lineSpacing: 2, wordWrap: { width: W - 140 } });
+        punchTitle(this, 107, y - 41, enemyInfo.name, 25, { color: '#ff9aca' });
+        punchText(this, 107, y - 6, enemyInfo.text, 20, { lineSpacing: 4, wordWrap: { width: W - 140 } });
       });
 
-      punchButton(this, W / 2, 466, W - 48, 62, 'ENTRA IN AZIONE ►', () => this.startGame());
+      punchButton(this, W / 2, MENU_BUTTON_Y, W - 48, MENU_BUTTON_HEIGHT, 'ENTRA IN AZIONE ►', () => this.startGame());
 
       bindIntermissionActions(this, action => {
         if (action === 'attack' || action === 'special') this.startGame();
@@ -906,7 +995,7 @@
       this.load.on('loaderror', file => console.info(`[PixelPunchV2] asset assente, uso fallback: ${file.key}`));
       const s = this.stage;
 
-      [`bg_${s}`, `floor_${s}`, `boss_${s}`].forEach(key => {
+      [`bg_${s}`, `floor_${s}`].forEach(key => {
         if (this.textures.exists(key)) this.textures.remove(key);
       });
       for (let i = 0; i < 2; i++) {
@@ -918,17 +1007,13 @@
       for (let i = 0; i < 3; i++) {
         if (this.textures.exists(`point_${i}`)) this.textures.remove(`point_${i}`);
       }
-      for (let i = 1; i <= 20; i++) {
-        if (this.textures.exists(`enemy_${i}`)) this.textures.remove(`enemy_${i}`);
-      }
-
-      loadImage(this, `bg_${s}`, `sfondi/scenario_${s}_BG.png`);
-      loadImage(this, `floor_${s}`, `sfondi/scenario_${s}_strada.png`);
-      ['gameover', 'go', 'lock_warning', 'overhead_player', 'stageclear'].forEach(key => loadImage(this, key, `grafichegioco/${key}.png`));
+      loadImage(this, `bg_${s}`, `sfondi/scenario_${s}_BG.webp`);
+      loadImage(this, `floor_${s}`, `sfondi/scenario_${s}_strada.webp`);
+      ['gameover', 'go', 'lock_warning', 'overhead_player', 'stageclear'].forEach(key => loadImage(this, key, `grafichegioco/${key}.webp`));
       ['aurea', 'dustcloud', 'hitspark'].forEach(effect => {
         for (let frame = 1; frame <= 3; frame++) {
           const key = `${effect}_${frame}`;
-          if (!this.textures.exists(key)) loadImage(this, key, `colpi/${effect}${frame}.png`);
+          if (!this.textures.exists(key)) loadImage(this, key, `colpi/${effect}${frame}.webp`);
         }
       });
       if (!this.textures.exists(this.character)) {
@@ -942,33 +1027,42 @@
       });
       if (!this.textures.exists(`energy_${this.character}`)) {
         this.load.spritesheet(`energy_${this.character}`, ROOT + `potenziamenti/${{
-          cristina: 'energiacri.png', iris: 'energiairis.png', rache: 'energiarache.png'
+          cristina: 'energiacri.webp', iris: 'energiairis.webp', rache: 'energiarache.webp'
         }[this.character]}`, { frameWidth: 256, frameHeight: 256 });
       }
       
+      // Le animazioni di Phaser sopravvivono alla scena e mantengono i riferimenti ai fotogrammi.
       for (let i = 0; i < 4; i++) {
         const enemyNumber = (s - 1) * 4 + i;
-        this.load.spritesheet(`enemy_${enemyNumber + 1}`, ROOT + `cattivi/${ENEMY_FILES[enemyNumber]}`, { frameWidth: 128, frameHeight: 128 });
+        const key = `enemy_${enemyNumber + 1}`;
+        if (!this.textures.exists(key)) {
+          this.load.spritesheet(key, ROOT + `cattivi/${ENEMY_FILES[enemyNumber]}`, { frameWidth: 128, frameHeight: 128 });
+        }
       }
-      this.load.spritesheet(`boss_${s}`, ROOT + `boss/${BOSS_FILES[s - 1]}`, { frameWidth: 128, frameHeight: 128 });
-      if (s !== 3) this.load.spritesheet(`boss_shot_${s}`, ROOT + `shot/boss${s}.png`, { frameWidth: 256, frameHeight: 256 });
+      if (!this.textures.exists(`boss_${s}`)) {
+        this.load.spritesheet(`boss_${s}`, ROOT + `boss/${BOSS_FILES[s - 1]}`, { frameWidth: 128, frameHeight: 128 });
+      }
+      if (s !== 3 && !this.textures.exists(`boss_shot_${s}`)) {
+        this.load.spritesheet(`boss_shot_${s}`, ROOT + `shot/boss${s}.webp`, { frameWidth: 256, frameHeight: 256 });
+      }
 
       CRATES[s - 1].forEach((name, i) => {
         const base = `oggettidistruttibili/Scenario${s}/${name}_crate_`;
-        loadImage(this, `crate_${i}_whole`, base + 'whole.png');
+        loadImage(this, `crate_${i}_whole`, base + 'whole.webp');
         const separator = s === 1 ? '' : '_';
-        loadImage(this, `crate_${i}_broken1`, base + `broken${separator}1.png`);
-        loadImage(this, `crate_${i}_broken2`, base + `broken${separator}2.png`);
+        loadImage(this, `crate_${i}_broken1`, base + `broken${separator}1.webp`);
+        loadImage(this, `crate_${i}_broken2`, base + `broken${separator}2.webp`);
       });
       PICKUPS[s - 1].forEach((file, i) => loadImage(this, `point_${i}`, `raccoglibili/Scenario${s}/${file}`));
       LIVES[s - 1].forEach((file, i) => loadImage(this, `life_${i}`, `vite/Scenario${s}/${file}`));
 
       if (s === 3) {
-        loadImage(this, 'taxi_vehicle', 'cattivi/taxi.png');
+        loadImage(this, 'taxi_vehicle', 'cattivi/taxi.webp');
       }
     }
 
     create() {
+      setPresentation(this, H);
       this.time.paused = false;
       this.createFallbacks();
       this.createAnimations();
@@ -2002,20 +2096,22 @@
 
     performAttack(anim, damage, reach, lane, impactDelay) {
       this.attackBusy = true; this.player.setVelocity(0); this.player.play(`${this.character}_${anim}`, true);
+      const facing = this.player.facing;
       const powerDamage = this.isPowerActive('doubleDamage') ? (this.stagePower === 'doubleDamage' ? 1.35 : 2) : 1;
       const totalDmg = damage * (this.playerStats.dmgMult || 1.0) * powerDamage;
 
       this.time.delayedCall(impactDelay, () => {
         if (!this.player.active || this.stageEnded) return;
-        const hitX = this.player.x + this.player.facing * reach * 0.55;
+        const { x, y } = this.player;
+        const hitX = x + facing * reach * 0.55;
         this.enemies.getChildren().slice().forEach(enemy => {
           if (!enemy.active) return;
-          const inFront = this.player.facing > 0 ? enemy.x >= this.player.x - 8 * COMBAT_SCALE : enemy.x <= this.player.x + 8 * COMBAT_SCALE;
-          if (inFront && Math.abs(enemy.x - hitX) <= reach * 0.65 && Math.abs(enemy.y - this.player.y) <= lane) this.damageEnemy(enemy, totalDmg);
+          const inFront = facing > 0 ? enemy.x >= x - 8 * COMBAT_SCALE : enemy.x <= x + 8 * COMBAT_SCALE;
+          if (inFront && Math.abs(enemy.x - hitX) <= reach * 0.65 && Math.abs(enemy.y - y) <= lane) this.damageEnemy(enemy, totalDmg);
         });
         this.crates.getChildren().slice().forEach(crate => {
-          const inFront = this.player.facing > 0 ? crate.x >= this.player.x - 8 * COMBAT_SCALE : crate.x <= this.player.x + 8 * COMBAT_SCALE;
-          if (crate.active && inFront && Math.abs(crate.x - hitX) <= reach * 0.7 && Math.abs(crate.y - this.player.y) <= lane + 10 * COMBAT_SCALE) this.damageCrate(crate, totalDmg);
+          const inFront = facing > 0 ? crate.x >= x - 8 * COMBAT_SCALE : crate.x <= x + 8 * COMBAT_SCALE;
+          if (crate.active && inFront && Math.abs(crate.x - hitX) <= reach * 0.7 && Math.abs(crate.y - y) <= lane + 10 * COMBAT_SCALE) this.damageCrate(crate, totalDmg);
         });
       });
     }
@@ -2051,7 +2147,8 @@
         if (enemy.isBoss && this.stage === 5) {
           this.scoreRun.storyCompleted = true;
           ArcadeScoreManager.saveGameScore({
-            gameKey: 'pixelPunch', score: this.score, storyCompleted: true, countGame: false
+            gameKey: 'pixelPunch', score: this.score, storyCompleted: true, countGame: false,
+            run: this.scoreRun, eventId: `${this.scoreRun.eventId}-victory`
           }).catch(reportScoreSaveFailure);
         }
         this.time.delayedCall(520, () => {
@@ -2133,8 +2230,9 @@
       let feedback;
       if (pickup.kind === 'life') {
         const healValue = pickup.value * (this.playerStats.healMult || 1.0);
-        this.hp = Math.min(100, this.hp + healValue);
-        feedback = `+${Math.round(healValue)} HP`;
+        const nextHp = Math.min(100, this.hp + healValue);
+        feedback = `+${Math.round(nextHp - this.hp)} HP`;
+        this.hp = nextHp;
       } else if (pickup.kind === 'power') {
         const power = POWERUPS.find(item => item.key === pickup.powerKey);
         if (power) this.activatePower(power);
@@ -2299,11 +2397,11 @@
     type: Phaser.AUTO,
     parent: 'pixel-punch-v2',
     width: W,
-    height: H,
+    height: MENU_H,
     backgroundColor: '#080412',
     pixelArt: true,
     roundPixels: true,
-    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: W, height: H },
+    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: W, height: MENU_H },
     physics: {
       default: 'arcade',
       arcade: { gravity: { y: 0 }, debug: false }
@@ -2314,10 +2412,13 @@
 
   window.PixelPunchV2 = { config, PLAYERS, ENEMY_FILES, BOSS_FILES };
   const launch = () => { window.pixelPunchV2Game = new Phaser.Game(config); };
+  const firstFrameAssets = [];
+  if (coverImage?.decode) firstFrameAssets.push(coverImage.decode());
   if (document.fonts?.load) {
-    Promise.allSettled([
+    firstFrameAssets.push(
       document.fonts.load('800 32px "Pixel Punch Display"'),
       document.fonts.load('700 18px "Pixel Punch Text"')
-    ]).then(launch);
-  } else launch();
+    );
+  }
+  Promise.allSettled(firstFrameAssets).then(launch);
 })();

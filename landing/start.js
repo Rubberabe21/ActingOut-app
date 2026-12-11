@@ -1,15 +1,7 @@
-const chars=[['Tommaso','tommi.png','Founder'],['Giampaolo','giampa.png','Founder'],['Paolo','bretto.png','Founder'],['Davide','dave.png','Videomaker Senior'],['Tobias','tobi.png','Editor Junior'],['Luca','rabe.png','Videomaker Senior'],['Giulia','giulia.png','Editor Senior'],['Laura','laura.png','Grafica Senior'],['Guido','guido.png','Grafico Junior'],['Iris','iris.png','Producer Junior'],['Cristina','tosatto.png','Producer Senior'],['Rachele','rache.png','Producer Senior']].map(([name,file,role])=>({name,file,role}));
+const chars = StudioCharacters.roster;
 const $ = id => document.getElementById(id);
 const norm = value => String(value || '').trim().toLocaleLowerCase('it');
 const landingRelease = new URL(document.currentScript.src).searchParams.get('v');
-const poseFiles = {
-  'iris.png': 'iris_frontale.png',
-  'rabe.png': 'rabe_frontale.png',
-  'laura.png': 'laura_frontale.png',
-  'guido.png': 'guido_frontale.png',
-  'bretto.png': 'bretto_frontale.png',
-  'tobi.png': 'tobi_frontale.png'
-};
 let pos = 0;
 let promptEvent;
 
@@ -64,14 +56,7 @@ function renderLanding() {
 
 function drawCharacter() {
   const character = chars[pos];
-  const pose = poseFiles[character.file];
-  const image = $('char-img');
-  image.classList.remove('pose-animated');
-  image.src = pose ? 'assets/hub/pose/' + pose : 'assets/hub/player/' + character.file;
-  image.alt = character.name;
-  image.closest('.crop').classList.toggle('square-frame', Boolean(pose));
-  void image.offsetWidth;
-  if (pose) image.classList.add('pose-animated');
+  StudioCharacters.renderPreview($('char-img'), character);
   $('char-name').textContent = character.name;
   $('char-role').textContent = character.role;
   $('dots').innerHTML = chars.map((_, i) => '<i class="' + (i === pos ? 'on' : '') + '"></i>').join('');
@@ -107,7 +92,6 @@ $('choose').onclick = () => {
   landingStorage('localStorage', 'setItem', 'arcade_hub_character_name', character.name);
   if (!account()) {
     landingStorage('localStorage', 'removeItem', 'arcade_player_x');
-    landingStorage('localStorage', 'removeItem', 'arcade_hub_intro_seen');
     landingStorage('sessionStorage', 'removeItem', 'arcade_game_pending');
     landingStorage('sessionStorage', 'removeItem', 'arcade_signup_after_game');
     landingStorage('localStorage', 'removeItem', 'arcade_game_pending');

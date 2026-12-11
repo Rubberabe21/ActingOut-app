@@ -1,10 +1,12 @@
-const CACHE = 'acting-arcade-shell-v12';
+const CACHE = 'acting-arcade-shell-v25';
 const SHELL = [
-  './index.html', './landing/start.css?v=20261209u', './landing/start.js?v=20261209u',
-  './hub/index.html', './hub/hub.css?v=20261210c', './hub/hub-flow.css?v=20261210b', './hub/hub-flow.js?v=20261210',
-  './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261209n',
-  './shared/js/score-manager.js?v=20261209r', './manifest.json?v=20261209c',
-  './assets/icon.png', './assets/hub/logo.png', './assets/hub/sfondostart.png', './assets/hub/player/tommi.png'
+  './index.html', './landing/start.css?v=20261211i', './landing/start.js?v=20261211i',
+  './hub/index.html', './hub/hub.css?v=20261211i', './hub/hub-flow.css?v=20261211i', './hub/hub-flow.js?v=20261211i',
+  './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261210qa',
+  './shared/css/studio-characters.css?v=20261211f', './shared/js/studio-characters.js?v=20261211i',
+  './shared/js/score-manager.js?v=20261210qa', './manifest.json?v=20261211i',
+  './assets/icon-512.png', './assets/hub/logo.webp', './assets/hub/sfondostart.webp',
+  './assets/hub/characters/front/tommi.webp', './assets/hub/characters/walk/tommi.webp'
 ];
 const PAGE_PATH = /^(?:(?:hub|games\/(?:deadline-drive|feedback-invaders|file-bomber|pixel-punch))\/)?(?:index\.html)?$/;
 const CODE_PATH = /^(?:landing|shared|hub|games)\/.*\.(?:css|js)$/i;

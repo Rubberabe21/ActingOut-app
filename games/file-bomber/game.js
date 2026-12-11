@@ -1,4 +1,5 @@
 const canvas = document.getElementById('game');
+const canvasContainer = canvas.parentElement;
 const ctx = canvas.getContext('2d');
 
 const COLS = 13, ROWS = 15, CELL_SIZE = 26, HUD_HEIGHT = 44;
@@ -32,7 +33,12 @@ const labelFont = size => `700 ${size}px "Atkinson Hyperlegible Next", sans-seri
 const countFont = size => `700 ${size}px "Courier New", monospace`;
 const shortLandscape = window.matchMedia?.('(orientation: landscape) and (max-height: 540px)');
 
-let joySensitivity = parseFloat(localStorage.getItem('cyberRun_joySens')) || 1.0;
+function readJoySensitivity() {
+  try { return parseFloat(localStorage.getItem('cyberRun_joySens')) || 1.0; }
+  catch { return 1.0; }
+}
+
+let joySensitivity = readJoySensitivity();
 
 const settingsModal = document.getElementById('settingsModal');
 const btnOpenSettings = document.getElementById('btnOpenSettings');
@@ -49,12 +55,6 @@ const rulesModal = document.getElementById('rulesModal');
 const btnOpenPerks = document.getElementById('btnOpenPerks');
 const btnClosePerks = document.getElementById('btnClosePerks');
 const perksModal = document.getElementById('perksModal');
-const vsRoomInput = document.getElementById('vsRoomInput');
-const vsJoinForm = document.getElementById('vsJoinForm');
-const btnVSJoin = document.getElementById('btnVSJoin');
-const btnVSBack = document.getElementById('btnVSBack');
-const vsStatus = document.getElementById('vsStatus');
-const vsJoinFeedback = document.getElementById('vsJoinFeedback');
 const btnSaveStory = document.getElementById('btnSaveStory');
 const btnPauseStory = document.getElementById('btnPauseStory');
 let settingsPausedStory = false;
@@ -67,16 +67,6 @@ const fighterBonusDetail = document.getElementById('file-picker-bonus-detail');
 const fighterMalus = document.getElementById('file-picker-malus');
 const fighterMalusDetail = document.getElementById('file-picker-malus-detail');
 
-vsRoomInput.addEventListener('input', () => {
-  vsRoomInput.value = vsRoomInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-});
-vsJoinForm.addEventListener('submit', event => { event.preventDefault(); joinVSRoom(); });
-btnVSBack.onclick = () => { leaveVSRoom(); state = 'VS_MENU'; };
-
-window.addEventListener('beforeunload', () => {
-  vsSocket?.close();
-});
-
 sensSlider.value = joySensitivity;
 sensValText.innerText = joySensitivity.toFixed(2) + 'x';
 const renderOptionButtons = ArcadeGameShell.bindAudioOptions(btnToggleMusic, btnToggleSfx);
@@ -84,7 +74,8 @@ const renderOptionButtons = ArcadeGameShell.bindAudioOptions(btnToggleMusic, btn
 sensSlider.oninput = () => {
   joySensitivity = parseFloat(sensSlider.value);
   sensValText.innerText = joySensitivity.toFixed(2) + 'x';
-  localStorage.setItem('cyberRun_joySens', joySensitivity);
+  try { localStorage.setItem('cyberRun_joySens', joySensitivity); }
+  catch { /* The slider still applies for this session. */ }
 };
 
 btnOpenSettings.onclick = () => {
@@ -92,7 +83,7 @@ btnOpenSettings.onclick = () => {
   settingsPausedStory = state === 'playing';
   if (settingsPausedStory) { resetMovement(); state = 'PAUSE'; }
   btnSaveStory.hidden = !canSaveStory();
-  btnSaveStory.textContent = 'SALVA PARTITA';
+  btnSaveStory.textContent = storyRun?.saveConflict ? STORY_SAVE_CONFLICT_MESSAGE : 'SALVA PARTITA';
   renderOptionButtons();
   ArcadeGameShell.showModal(settingsModal);
 };
@@ -101,12 +92,16 @@ btnSaveStory.onclick = async () => {
   if (!canSaveStory()) return;
   btnSaveStory.disabled = true;
   btnSaveStory.textContent = 'SALVATAGGIO…';
-  btnSaveStory.textContent = await saveStoryProgress() ? 'PARTITA SALVATA ✓' : 'SALVATAGGIO NON RIUSCITO';
+  btnSaveStory.textContent = storySaveStatus(await saveStoryProgress());
   btnSaveStory.disabled = false;
 };
 btnPauseStory.onclick = () => {
   if (storyNavigationPending) return;
-  if (state === 'playing') { saveStoryMessage = ''; resetMovement(); state = 'PAUSE'; }
+  if (state === 'playing') {
+    saveStoryMessage = storyRun?.saveConflict ? STORY_SAVE_CONFLICT_MESSAGE : '';
+    resetMovement();
+    state = 'PAUSE';
+  }
   else if (state === 'PAUSE') state = 'playing';
 };
 
@@ -126,9 +121,8 @@ btnMenuTop.onclick = async () => {
   if (state === 'STORY_EXIT' || storyNavigationPending) return;
   getAC();
   if (hasActiveStory() && !(await prepareToLeaveStory())) return;
-  if (gameMode === 'vs') leaveVSRoom();
   bombs = []; explosions = []; powerups = []; enemies = [];
-  gameMode = 'story'; state = 'COVER';
+  state = 'COVER';
 };
 
 btnExitTop.onclick = async () => {
@@ -141,37 +135,30 @@ btnExitTop.onclick = async () => {
   await exitGame().catch(error => console.warn('Uscita non riuscita:', error));
 };
 
-// ASSETS PNG
+// ASSETS
 const ASSETS = {
-  COVER: new Image(), LAURA: new Image(), GUIDO: new Image(),
+  COVER: document.getElementById('arcade-boot-cover') || new Image(), LAURA: new Image(), GUIDO: new Image(),
   MOV_LAURA: new Image(), MOV_GUIDO: new Image(),
-  VS_SPRITES: { LAURA: {}, GUIDO: {} },
   BOMBA: new Image(), FUOCO: new Image(), SCARPA: new Image(), CAFFE: new Image(), CUORE: new Image(),
   MOSTRI: [], BOSSI: []
 };
 
-ASSETS.COVER.src = 'assets/copertina.png';
-ASSETS.LAURA.src = 'assets/laura.png';
-ASSETS.GUIDO.src = 'assets/guido.png';
-ASSETS.MOV_LAURA.src = 'assets/mov-laura.png';
-ASSETS.MOV_GUIDO.src = 'assets/mov-guido.png';
+const hasCoverLayer = ASSETS.COVER.classList.contains('file-cover-image');
+if (!ASSETS.COVER.src) ASSETS.COVER.src = 'assets/copertina.webp';
+ASSETS.LAURA.src = 'assets/laura.webp';
+ASSETS.GUIDO.src = 'assets/guido.webp';
+ASSETS.MOV_LAURA.src = 'assets/mov-laura.webp';
+ASSETS.MOV_GUIDO.src = 'assets/mov-guido.webp';
 
-['red', 'yellow', 'blue', 'green'].forEach(color => {
-  const lImg = new Image(); lImg.src = `assets/laura ${color}.png`;
-  ASSETS.VS_SPRITES.LAURA[color] = lImg;
-  const gImg = new Image(); gImg.src = `assets/guido ${color}.png`;
-  ASSETS.VS_SPRITES.GUIDO[color] = gImg;
-});
-
-ASSETS.BOMBA.src = 'assets/bomba.png';
-ASSETS.FUOCO.src = 'assets/fuoco.png';
-ASSETS.SCARPA.src = 'assets/scarpa.png';
-ASSETS.CAFFE.src = 'assets/caffe.png';
-ASSETS.CUORE.src = 'assets/cuore.png';
+ASSETS.BOMBA.src = 'assets/bomba.webp';
+ASSETS.FUOCO.src = 'assets/fuoco.webp';
+ASSETS.SCARPA.src = 'assets/scarpa.webp';
+ASSETS.CAFFE.src = 'assets/caffe.webp';
+ASSETS.CUORE.src = 'assets/cuore.webp';
 
 for (let i = 1; i <= 5; i++) {
-  const imgM = new Image(); imgM.src = `assets/mostro${i}.png`; ASSETS.MOSTRI[i] = imgM;
-  const imgB = new Image(); imgB.src = `assets/boss${i}.png`; ASSETS.BOSSI[i] = imgB;
+  const imgM = new Image(); imgM.src = `assets/mostro${i}.webp`; ASSETS.MOSTRI[i] = imgM;
+  const imgB = new Image(); imgB.src = `assets/boss${i}.webp`; ASSETS.BOSSI[i] = imgB;
 }
 
 function drawCrispText(text, x, y, font, color, align = 'center', strokeColor = '#000000', strokeWidth = 3) {
@@ -291,12 +278,15 @@ const FILE_BLOCK_TYPES = [
 ];
 
 const STORY_GAME = 'file-bomber';
+const STORY_SAVE_CONFLICT = Symbol();
+const STORY_SAVE_CONFLICT_MESSAGE = 'SALVATAGGIO MODIFICATO · TORNA AL MENU';
 let saveStoryMessage = '';
 let storySave = null;
 let storySaveVersion;
 let storyLoaded = false;
 let storySaveOwnerId = null;
 let storyRun = null;
+let storyScoreRun = null;
 let storyLoadRequest = null;
 let storySaveQueue = Promise.resolve();
 let storyNavigationPending = false;
@@ -394,35 +384,67 @@ function loadStoryProgress() {
   return storyLoadRequest;
 }
 
+async function refreshAfterStoryConflict(ownerId, run) {
+  if (run) run.saveConflict = true;
+  if (run && run === storyRun) {
+    saveStoryMessage = STORY_SAVE_CONFLICT_MESSAGE;
+    if (state === 'playing') {
+      storyHint = STORY_SAVE_CONFLICT_MESSAGE;
+      storyHintTicks = 240;
+    }
+  }
+  if (ownerId !== storySaveOwnerId || ownerId !== ArcadeApi.getUser()?.id) return;
+  storySave = null;
+  storyLoaded = false;
+  storyMenuMessage = 'CONTROLLO SALVATAGGIO…';
+  if (await loadStoryProgress()) {
+    storyMenuMessage = storySave ? 'SALVATAGGIO AGGIORNATO' : 'SALVATAGGIO RIMOSSO';
+  }
+}
+
 function writeStorySave(action, expectedUserId, { save, run, expectedVersion } = {}) {
   if (!expectedUserId) return Promise.resolve(false);
   storySaveQueue = storySaveQueue.then(async () => {
-    const payload = { game: STORY_GAME, expectedUserId };
     const clearsStory = action === 'story-clear';
-    const versionToClear = clearsStory && run ? run.version : expectedVersion;
-    if (clearsStory && versionToClear !== undefined) payload.expectedVersion = versionToClear;
-    if (clearsStory && run) rememberClosedStory(expectedUserId, versionToClear);
-    else if (save) payload.save = save;
+    const version = run ? run.version : expectedVersion;
+    if (run?.saveConflict) {
+      if (clearsStory) forgetClosedStory(expectedUserId, version);
+      return clearsStory ? true : STORY_SAVE_CONFLICT;
+    }
+    if (version === undefined) return false;
+    const payload = { game: STORY_GAME, expectedUserId, expectedVersion: version };
+    if (clearsStory) {
+      if (run) rememberClosedStory(expectedUserId, version);
+    } else {
+      payload.save = save;
+      payload.writeId = ArcadeApi.createEventId();
+    }
     let result;
     try {
-      result = await ArcadeApi.request(action, payload);
+      result = await ArcadeApi.request(action, payload).catch(error => {
+        if (error.status && error.status < 500) throw error;
+        return ArcadeApi.request(action, payload);
+      });
     } catch (error) {
-      if (error.status && error.status < 500) throw error;
-      result = await ArcadeApi.request(action, payload);
+      if (clearsStory || error.status !== 409 || error.code !== 'STORY_SAVE_CONFLICT') throw error;
+      void refreshAfterStoryConflict(expectedUserId, run);
+      return STORY_SAVE_CONFLICT;
     }
     if (clearsStory) {
-      if (run) forgetClosedStory(expectedUserId, versionToClear);
+      if (run) forgetClosedStory(expectedUserId, version);
       if (result?.cleared === false) {
-        if (expectedUserId === storySaveOwnerId && storySaveVersion === versionToClear) {
-          storyLoaded = false;
-          storySave = null;
-        }
-        return Boolean(run);
+        await refreshAfterStoryConflict(expectedUserId, run);
+        return run ? true : STORY_SAVE_CONFLICT;
       }
-    } else if (run) run.version = result?.version;
+      if (result?.cleared !== true) return false;
+      if (run) run.version = null;
+    } else {
+      if (typeof result?.version !== 'string') return false;
+      run.version = result.version;
+    }
     if (expectedUserId === storySaveOwnerId) {
       storySave = save ?? null;
-      storySaveVersion = result?.cleared === true ? null : result?.version;
+      storySaveVersion = clearsStory ? null : result.version;
     }
     return true;
   }).catch(error => {
@@ -433,7 +455,8 @@ function writeStorySave(action, expectedUserId, { save, run, expectedVersion } =
 }
 
 function saveStoryProgress() {
-  if (gameMode !== 'story' || !storyRun || storyWithoutSave || lives <= 0 || level > 50 || !map.length) return Promise.resolve(false);
+  if (!storyRun || storyWithoutSave || lives <= 0 || level > 50 || !map.length) return Promise.resolve(false);
+  if (storyRun.saveConflict) return Promise.resolve(STORY_SAVE_CONFLICT);
   const save = structuredClone({
     level, score, lives, currentBoss: currentBoss.id,
     playerStats: { maxBombs: player.maxBombs, bombRange: player.bombRange, speed: player.speed },
@@ -447,11 +470,17 @@ function saveStoryProgress() {
 }
 
 function hasActiveStory() {
-  return gameMode === 'story' && ['playing', 'PAUSE', 'ERA_INTRO'].includes(state);
+  return ['playing', 'PAUSE', 'ERA_INTRO'].includes(state);
 }
 
 function canSaveStory() {
   return hasActiveStory() && !storyWithoutSave;
+}
+
+function storySaveStatus(result) {
+  if (result === STORY_SAVE_CONFLICT) return STORY_SAVE_CONFLICT_MESSAGE;
+  if (result === true) return 'PARTITA SALVATA ✓';
+  return result === false ? 'SALVATAGGIO NON RIUSCITO' : 'SALVATAGGIO NON CONFERMATO';
 }
 
 async function waitForStoryService(request, timeout = 2500) {
@@ -471,10 +500,15 @@ async function prepareToLeaveStory() {
       saveStoryMessage = 'SALVATAGGIO…';
       const saved = await waitForStoryService(saveStoryProgress());
       if (saved !== true) {
-        saveStoryMessage = saved === false ? 'SALVATAGGIO NON RIUSCITO' : 'SALVATAGGIO NON CONFERMATO';
-        const prompt = saved === false ? 'Il salvataggio non è riuscito. Vuoi uscire senza salvare?'
-          : 'Il salvataggio è ancora in corso. Vuoi uscire comunque?';
+        saveStoryMessage = storySaveStatus(saved);
+        let prompt = 'Il salvataggio è ancora in corso. Vuoi uscire comunque?';
+        if (saved === STORY_SAVE_CONFLICT) {
+          prompt = 'Il salvataggio è cambiato in un’altra scheda o su un altro dispositivo. Vuoi uscire senza salvare questa partita?';
+        } else if (saved === false) {
+          prompt = 'Il salvataggio non è riuscito. Vuoi uscire senza salvare?';
+        }
         if (!window.confirm(prompt)) return false;
+        if (saved === STORY_SAVE_CONFLICT) await waitForStoryService(loadStoryProgress());
       }
     }
     return await confirmScoreSubmission({ countGame: false });
@@ -486,7 +520,7 @@ async function prepareToLeaveStory() {
 async function saveFromPause() {
   if (!canSaveStory()) return;
   saveStoryMessage = 'SALVATAGGIO…';
-  saveStoryMessage = await saveStoryProgress() ? 'PARTITA SALVATA ✓' : 'SALVATAGGIO NON RIUSCITO';
+  saveStoryMessage = storySaveStatus(await saveStoryProgress());
 }
 
 function resetMovement() {
@@ -497,19 +531,31 @@ function resetMovement() {
 async function deleteStorySave(run = storyRun) {
   if (!run) return false;
   const { ownerId, version } = run;
-  rememberClosedStory(ownerId, version);
-  storyResetPendingOwnerId = ownerId;
-  if (!(await writeStorySave('story-clear', ownerId, { run }))) return false;
+  if (run.saveConflict) {
+    forgetClosedStory(ownerId, version);
+  } else {
+    rememberClosedStory(ownerId, version);
+    storyResetPendingOwnerId = ownerId;
+    if (!(await writeStorySave('story-clear', ownerId, { run }))) return false;
+  }
   if (storyResetPendingOwnerId === ownerId) storyResetPendingOwnerId = null;
   return true;
 }
 
+const STORY_MENU_BUTTON = { top: 140, height: 74, gap: 14 };
+let modeMenuAction = null;
+
 function getModeMenuOptions() {
-  const options = getStorySave()
-    ? [{ action: 'continue', label: 'CONTINUA', color: '#00ffcc' }, { action: 'new', label: 'NUOVA PARTITA', color: '#ffea00' }]
-    : [{ action: 'new', label: 'GIOCA IN SINGOLO', color: '#ffea00' }];
-  options.push({ action: 'vs', label: 'GIOCA CON AMICI', color: '#ff0055' });
+  const options = [];
+  if (getStorySave()) options.push({ action: 'continue', label: 'CONTINUA' });
+  options.push({ action: 'new', label: 'NUOVA PARTITA' });
   return options;
+}
+
+function selectedModeOption(options = getModeMenuOptions()) {
+  const selected = options.find(option => option.action === modeMenuAction) || options[0];
+  modeMenuAction = selected.action;
+  return selected;
 }
 
 async function startNewStoryFlow() {
@@ -521,9 +567,11 @@ async function startNewStoryFlow() {
       if (getStorySave() && !window.confirm('Vuoi iniziare una nuova storia? Il salvataggio attuale verrà cancellato.')) return;
       if (storyResetPendingOwnerId === storySaveOwnerId && storyRun?.ownerId === storySaveOwnerId) {
         withoutSave = (await waitForStoryService(deleteStorySave())) !== true;
+        if (storyRun?.saveConflict) return;
       } else if (storySave) {
-        const request = writeStorySave('story-clear', storySaveOwnerId, { expectedVersion: storySaveVersion });
-        withoutSave = (await waitForStoryService(request)) !== true;
+        const cleared = await waitForStoryService(writeStorySave('story-clear', storySaveOwnerId, { expectedVersion: storySaveVersion }));
+        if (cleared === STORY_SAVE_CONFLICT) return;
+        withoutSave = cleared !== true;
       }
     }
     if (withoutSave) {
@@ -533,7 +581,7 @@ async function startNewStoryFlow() {
     storyWithoutSave = withoutSave;
     storyRun = withoutSave ? null : { ownerId: storySaveOwnerId, version: storySaveVersion };
     storyMenuMessage = '';
-    gameMode = 'story'; state = 'STORY';
+    state = 'STORY';
   } finally {
     storyNavigationPending = false;
   }
@@ -541,15 +589,20 @@ async function startNewStoryFlow() {
 
 function continueStory() {
   const saved = structuredClone(getStorySave());
-  if (!saved) { modeMenuIndex = 0; return; }
-  gameMode = 'story'; currentBoss = CHARACTERS[saved.currentBoss]; storyWithoutSave = false;
+  if (!saved) { modeMenuAction = null; return; }
+  currentBoss = CHARACTERS[saved.currentBoss]; storyWithoutSave = false;
   storyRun = { ownerId: storySaveOwnerId, version: storySaveVersion };
+  storyScoreRun = ArcadeScoreManager.createScoreRun(storyRun.ownerId);
+  saveStoryMessage = '';
   storyScoreSubmission = null; storyScoreEvent = null;
   charSelectIndex = charList.indexOf(saved.currentBoss);
   level = saved.level; score = saved.score; lives = saved.lives;
   currentEraIndex = Math.min(5, Math.floor((level - 1) / 10) + 1);
+  const savedDropCount = saved.board?.storyBlocksWithoutDrop;
+  storyBlocksWithoutDrop = Number.isInteger(savedDropCount) && savedDropCount >= 0
+    ? Math.min(savedDropCount, STORY_DROP_GUARANTEE_AFTER) : 0;
   if (saved.board) {
-    ({ player, map, blockData, bombs, explosions, powerups, enemies, storyBlocksWithoutDrop } = saved.board);
+    ({ player, map, blockData, bombs, explosions, powerups, enemies } = saved.board);
     enemies.forEach((enemy, index) => { enemy.id ??= index; });
   } else {
     loadLevel({ skipStorySave: true });
@@ -564,494 +617,19 @@ function continueStory() {
 async function saveStoryAndExit() {
   if (storyNavigationPending || !(await prepareToLeaveStory())) return;
   bombs = []; explosions = []; powerups = []; enemies = [];
-  modeMenuIndex = 0; state = 'MODE_SELECT';
-}
-
-// MULTIPLAYER VS CONFIGURATION
-const VS_SLOTS = [
-  { color: 'red', label: 'P1 ROSSO', corner: 'ALTO SX', gx: 1, gy: 1, hex: '#ff3344' },
-  { color: 'yellow', label: 'P2 GIALLO', corner: 'BASSO DX', gx: COLS - 2, gy: ROWS - 2, hex: '#ffea00' },
-  { color: 'blue', label: 'P3 BLU', corner: 'ALTO DX', gx: COLS - 2, gy: 1, hex: '#3399ff' },
-  { color: 'green', label: 'P4 VERDE', corner: 'BASSO SX', gx: 1, gy: ROWS - 2, hex: '#20dd77' }
-];
-
-const VS_ROUNDS_OPTIONS = [
-  { label: '2 VITTORIE', target: 2 },
-  { label: '3 VITTORIE', target: 3 },
-  { label: '6 VITTORIE', target: 6 }
-];
-let vsRoundsIndex = 0;
-let vsScores = {};
-let vsCurrentRound = 1;
-
-const VS_MENU_STATES = ['MODE_SELECT', 'VS_MENU', 'VS_JOIN', 'VS_LOBBY', 'VS_WINNER'];
-let gameMode = 'story', modeMenuIndex = 0, vsMenuIndex = 0, vsCharacterIndex = 0;
-let vsRoomCode = '', vsSocket = null, vsClientId = null, vsLastSequence = 0;
-let vsIsHost = false, vsPlayers = {}, vsLocalSlot = null, vsWinnerId = null;
-let vsStatusMessage = '', vsLastMoveBroadcast = 0, vsJoinTimeout = null;
-let vsRoundTimer = null, vsRoundFinished = false;
-let vsHostCollisions = false;
-const vsExplodedBombIds = new Set();
-
-function getArcadeUsername() {
-  return ArcadeApi.getUser()?.username || '';
-}
-
-function getVSCharacterKey() { return charList[vsCharacterIndex] || 'LAURA'; }
-
-function setVSStatus(message) {
-  vsStatusMessage = message;
-  vsStatus.textContent = message;
-  vsJoinFeedback.textContent = message;
-}
-
-function showVSRoomInput(show, focus = show) {
-  vsJoinForm.hidden = !show;
-  btnVSJoin.disabled = false;
-  if (show) {
-    vsRoomInput.value = vsRoomCode;
-    if (focus) vsRoomInput.focus();
-  } else vsRoomInput.blur();
-}
-
-function leaveVSRoom() {
-  clearTimeout(vsJoinTimeout); vsJoinTimeout = null; showVSRoomInput(false);
-  clearTimeout(vsRoundTimer); vsRoundTimer = null; vsRoundFinished = false;
-  const socket = vsSocket;
-  vsSocket = null; vsRoomCode = ''; vsClientId = null; vsIsHost = false;
-  vsHostCollisions = false;
-  vsPlayers = {}; vsLocalSlot = null; vsWinnerId = null; setVSStatus('');
-  vsScores = {}; vsCurrentRound = 1; vsLastSequence = 0;
-  socket?.close();
-}
-
-function sendVSEvent(event, payload = {}) {
-  if (vsSocket?.readyState !== WebSocket.OPEN) return;
-  if (event === 'player_move' && vsSocket.bufferedAmount > 8192) return;
-  vsSocket.send(JSON.stringify({ type: 'event', event, round: vsCurrentRound, payload }));
-}
-
-function makeVSPlayer(id, slotIndex, character, username) {
-  const slot = VS_SLOTS[slotIndex];
-  return {
-    id, slotIndex, username, character, color: slot.color,
-    x: slot.gx * CELL_SIZE + CELL_SIZE / 2, y: slot.gy * CELL_SIZE + CELL_SIZE / 2,
-    facingLeft: slotIndex === 1 || slotIndex === 2, moving: false, alive: true, ready: false
-  };
-}
-
-function syncVSLocalPlayerFromRoster() {
-  const local = vsPlayers[vsClientId]; if (!local) return;
-  vsLocalSlot = local.slotIndex;
-  const character = CHARACTERS[local.character] || CHARACTERS.LAURA;
-  player.x = local.x; player.y = local.y; player.speed = character.speed;
-  player.maxBombs = character.baseBombs; player.bombRange = character.baseRange;
-  player.facingLeft = local.facingLeft; player.invTimer = 90;
-}
-
-function applyVSRoster(players) {
-  vsPlayers = Object.fromEntries(players.map(({ id, slotIndex, character, username, ready }) => [
-    id, { ...makeVSPlayer(id, slotIndex, character, username), ready }
-  ]));
-}
-
-function handleVSEvent(event, payload) {
-  if (!payload) return;
-  if (event === 'game_start') {
-    if (state === 'VS_LOBBY' || (state === 'VS_PLAYING' && payload.round > vsCurrentRound)) applyVSGameStart(payload);
-    return;
-  }
-  if (payload.senderId === vsClientId || payload.round !== vsCurrentRound || state !== 'VS_PLAYING') return;
-  if (event === 'player_move') {
-    const remote = vsPlayers[payload.senderId];
-    if (remote?.alive) { remote.x = Number(payload.x); remote.y = Number(payload.y); remote.facingLeft = !!payload.facingLeft; remote.moving = !!payload.moving; }
-  } else if (event === 'bomb_request') acceptVSBombRequest(payload);
-  else if (event === 'place_bomb') applyVSBombPlacement(payload);
-  else if (event === 'bomb_explode') explodeVSBomb(payload);
-  else if (event === 'powerup_taken') applyVSPowerup(payload);
-  else if (event === 'player_hit' && (vsHostCollisions || payload.senderId === payload.playerId)) eliminateVSPlayer(payload.playerId);
-  else if (event === 'round_over') handleVSRoundOver(payload);
-  else if (event === 'winner') finishVSGame(payload.winnerId || null, payload.vsScores);
-}
-
-function connectVSRoom(code, host) {
-  leaveVSRoom();
-  vsRoomCode = code;
-  if (!host) {
-    showVSRoomInput(true, false);
-    btnVSJoin.disabled = true;
-  }
-  setVSStatus('Connessione…');
-  function fail(message, retryJoin = false) {
-    leaveVSRoom();
-    state = retryJoin ? 'VS_JOIN' : 'VS_MENU';
-    setVSStatus(message);
-    if (retryJoin) { vsRoomCode = code; showVSRoomInput(true); }
-  }
-
-  let socket;
-  try {
-    const url = new URL(location.origin);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.pathname = document.querySelector('meta[name="arcade-ws-path"]')?.content || '/arcade-ws';
-    socket = new WebSocket(url);
-  } catch (_) {
-    fail('Connessione non disponibile.', !host);
-    return;
-  }
-  vsSocket = socket;
-  const disconnect = () => {
-    if (vsSocket !== socket) return;
-    if (state === 'VS_WINNER') { vsSocket = null; return; }
-    fail('Connessione interrotta. Riprova.', !host && !vsClientId);
-  };
-  vsJoinTimeout = setTimeout(disconnect, 8000);
-  socket.addEventListener('open', () => {
-    if (vsSocket !== socket) return;
-    socket.send(JSON.stringify({
-      type: host ? 'create' : 'join', code, roundsIndex: vsRoundsIndex,
-      username: getArcadeUsername(), character: getVSCharacterKey(), hostCollisions: true
-    }));
-  });
-  socket.addEventListener('close', disconnect);
-  socket.addEventListener('message', ({ data }) => {
-    if (vsSocket !== socket) return;
-    const { type, sequence, ...message } = JSON.parse(data);
-    if (sequence !== undefined) {
-      if (sequence <= vsLastSequence) return;
-      vsLastSequence = sequence;
-    }
-    if (type === 'joined') {
-      vsClientId = message.id; vsRoomCode = message.code;
-      vsIsHost = vsClientId === message.hostId;
-    } else if (type === 'room') {
-      const { players, roundsIndex } = message.room;
-      const entering = state !== 'VS_LOBBY';
-      clearTimeout(vsJoinTimeout); vsJoinTimeout = null;
-      applyVSRoster(players); vsRoundsIndex = roundsIndex;
-      syncVSLocalPlayerFromRoster();
-      showVSRoomInput(false); state = 'VS_LOBBY';
-      if (entering) setVSStatus(host ? `Stanza creata. Codice: ${vsRoomCode}` : 'Connesso.');
-    } else if (type === 'event') {
-      handleVSEvent(message.event, message.payload);
-    } else if (type === 'left') {
-      removeVSPlayer(message.playerId);
-    } else if (type === 'closed') {
-      if (state !== 'VS_WINNER') fail('Chi ospitava è uscito.');
-    } else if (type === 'error') {
-      const statuses = {
-        room_not_found: 'Stanza non trovata.',
-        room_full: 'Stanza piena.',
-        in_progress: 'PARTITA GIÀ IN CORSO',
-        start_not_ready: 'Aspetta che tutti siano pronti.'
-      };
-      if (vsClientId) setVSStatus(statuses[message.code] || 'Connessione non disponibile.');
-      else fail(statuses[message.code] || 'Connessione non disponibile.', !host);
-    }
-  });
-}
-
-function removeVSPlayer(clientId) {
-  if (!vsPlayers[clientId] || clientId === vsClientId) return;
-  delete vsPlayers[clientId];
-  if (state === 'VS_PLAYING' && !vsHostCollisions) checkVSWinner();
-}
-
-function createVSRoom() { connectVSRoom('', true); }
-function joinVSRoom() {
-  if (btnVSJoin.disabled) return;
-  const code = vsRoomInput.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (code.length !== 4) { setVSStatus('Inserisci 4 caratteri.'); return; }
-  connectVSRoom(code, false);
-}
-
-function toggleVSReady() {
-  const local = vsPlayers[vsClientId]; if (!local) return;
-  local.character = getVSCharacterKey(); local.ready = !local.ready;
-  syncVSLocalPlayerFromRoster();
-  sendVSEvent('player_ready', { character: local.character, ready: local.ready });
-}
-
-function changeVSCharacter(index) {
-  if (index === vsCharacterIndex) return;
-  const local = vsPlayers[vsClientId];
-  if (!local) return;
-  vsCharacterIndex = index;
-  local.character = getVSCharacterKey(); local.ready = false;
-  sendVSEvent('player_ready', { character: local.character, ready: false });
-}
-
-function generateVSMap(seed) {
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 2 ** 32;
-  }
-  const nextMap = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
-  const nextBlocks = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
-  const isVSSafe = (r, c) => ((r <= 2 && c <= 2) || (r <= 2 && c >= COLS - 3) || (r >= ROWS - 3 && c <= 2) || (r >= ROWS - 3 && c >= COLS - 3));
-
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      if (r === 0 || r === ROWS - 1 || c === 0 || c === COLS - 1 || (r % 2 === 0 && c % 2 === 0)) {
-        nextMap[r][c] = 1;
-      } else if (isVSSafe(r, c)) {
-        nextMap[r][c] = 0;
-      } else if (random() < 0.55) {
-        const type = FILE_BLOCK_TYPES[Math.floor(random() * FILE_BLOCK_TYPES.length)];
-        nextMap[r][c] = 2;
-        // In multiplayer tutti i blocchi esplodono con 1 colpo
-        nextBlocks[r][c] = { ...type, hp: 1, currentHp: 1 };
-      }
-    }
-  }
-  return { map: nextMap, blockData: nextBlocks };
-}
-
-function startVSMatch() {
-  if (!vsIsHost || state !== 'VS_LOBBY') return;
-  const roster = Object.values(vsPlayers);
-  if (roster.length < 2 || roster.some(item => !item.ready)) {
-    setVSStatus(roster.length < 2 ? 'Servono almeno 2 giocatori.' : 'Aspetta che tutti siano pronti.');
-    return;
-  }
-  sendVSEvent('game_start');
-}
-
-function startNextVSRound() {
-  if (!vsIsHost || state !== 'VS_PLAYING' || !vsRoundFinished) return;
-  if (Object.keys(vsPlayers).length < 2) {
-    endVSMatch(Object.keys(vsPlayers)[0] || null);
-    return;
-  }
-  sendVSEvent('game_start');
-}
-
-function applyVSGameStart({ players, roundsIndex, round, vsScores: scores, seed, hostCollisions }) {
-  clearTimeout(vsRoundTimer); vsRoundTimer = null; vsRoundFinished = false; setVSStatus('');
-  vsHostCollisions = hostCollisions === true;
-  gameMode = 'vs'; vsRoundsIndex = roundsIndex; vsCurrentRound = round; vsScores = scores;
-  ({ map, blockData } = generateVSMap(seed));
-  bombs = []; explosions = []; powerups = []; enemies = []; vsWinnerId = null;
-  vsExplodedBombIds.clear();
-
-  applyVSRoster(players);
-  Object.values(vsPlayers).forEach(p => {
-    const character = CHARACTERS[p.character] || CHARACTERS.LAURA;
-    p.maxBombs = character.baseBombs; p.bombRange = character.baseRange;
-  });
-  syncVSLocalPlayerFromRoster(); state = 'VS_PLAYING';
-}
-
-function applyVSBombPlacement({ bombId, ownerId, gx, gy, range }) {
-  if (vsRoundFinished || !bombId || vsExplodedBombIds.has(bombId) || bombs.some(bomb => bomb.id === bombId)) return;
-  bombs.push({ id: bombId, ownerId, gx, gy, timer: 130, range, exploded: false });
-  if (ownerId === vsClientId) playSound('bomb');
-}
-
-function acceptVSBombRequest({ bombId, senderId, gx, gy }) {
-  const owner = vsPlayers[senderId];
-  if (!vsIsHost || vsRoundFinished || !owner?.alive || !bombId || vsExplodedBombIds.has(bombId) ||
-      !Number.isInteger(gx) || !Number.isInteger(gy) || map[gy]?.[gx] !== 0) return;
-  const active = bombs.filter(bomb => !bomb.exploded);
-  if (active.some(bomb => bomb.id === bombId || (bomb.gx === gx && bomb.gy === gy)) ||
-      active.filter(bomb => bomb.ownerId === senderId).length >= owner.maxBombs) return;
-  const placement = { bombId, ownerId: senderId, gx, gy, range: owner.bombRange };
-  applyVSBombPlacement(placement);
-  sendVSEvent('place_bomb', placement);
-}
-
-function placeVSBomb() {
-  const local = vsPlayers[vsClientId]; if (state !== 'VS_PLAYING' || vsRoundFinished || !local?.alive) return;
-  const gx = Math.floor(player.x / CELL_SIZE), gy = Math.floor(player.y / CELL_SIZE);
-  const owned = bombs.filter(b => b.ownerId === vsClientId && !b.exploded).length;
-  if (owned >= player.maxBombs || bombs.some(b => b.gx === gx && b.gy === gy && !b.exploded)) return;
-  const bombId = `${vsClientId}-${Date.now()}-${Math.random()}`;
-  const request = { bombId, gx, gy };
-  if (vsIsHost) acceptVSBombRequest({ ...request, senderId: vsClientId });
-  else sendVSEvent('bomb_request', request);
-}
-
-function computeVSExplosionCells(bomb) {
-  const cells = [{ gx: bomb.gx, gy: bomb.gy }];
-  const directions = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-  directions.forEach(([dx, dy]) => {
-    for (let step = 1; step <= bomb.range; step++) {
-      const gx = bomb.gx + dx * step, gy = bomb.gy + dy * step;
-      if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS || map[gy][gx] === 1) break;
-      cells.push({ gx, gy });
-      if (map[gy][gx] === 2) break;
-    }
-  });
-  return cells;
-}
-
-function rollVSBombDrops(cells) {
-  return cells.flatMap(({ gx, gy }) => {
-    const block = blockData[gy]?.[gx];
-    if (!block || Math.random() >= block.dropChance) return [];
-    const roll = Math.random();
-    const type = roll < 0.35 ? 'BOMB_UP' : roll < 0.7 ? 'FIRE_UP' : 'SPEED_UP';
-    return [{ gx, gy, type }];
-  });
-}
-
-function explodeVSBomb({ bombId, ownerId, cells, drops = [] }) {
-  if (vsRoundFinished || !bombId || vsExplodedBombIds.has(bombId) || !Array.isArray(cells)) return;
-  vsExplodedBombIds.add(bombId);
-  const bomb = bombs.find(i => i.id === bombId);
-  if (bomb) bomb.exploded = true;
-  cells.forEach(c => {
-    if (map[c.gy]?.[c.gx] === 2) {
-      map[c.gy][c.gx] = 0; blockData[c.gy][c.gx] = null;
-    }
-  });
-  powerups.push(...drops);
-  explosions.push({ cells, timer: 20, ownerId });
-  playSound('explode'); triggerShake(8, 4);
-}
-
-function applyVSFlameDamage() {
-  if (player.invTimer > 0 || !explosions.length || (vsHostCollisions && !vsIsHost)) return;
-  const targets = vsHostCollisions ? Object.values(vsPlayers) : [vsPlayers[vsClientId]];
-  for (const target of targets) {
-    if (!target?.alive) continue;
-    const gx = Math.floor(target.x / CELL_SIZE), gy = Math.floor(target.y / CELL_SIZE);
-    const flame = explosions.find(ex => ex.timer > 0 && ex.cells.some(cell => cell.gx === gx && cell.gy === gy));
-    if (!flame) continue;
-    sendVSEvent('player_hit', { playerId: target.id, attackerId: flame.ownerId });
-    eliminateVSPlayer(target.id);
-  }
-}
-
-function eliminateVSPlayer(playerId) {
-  const target = vsPlayers[playerId]; if (!target || !target.alive) return;
-  target.alive = false;
-  if (playerId === vsClientId) playSound('fail');
-  if (!vsHostCollisions) checkVSWinner();
-}
-
-function checkVSWinner() {
-  if (!vsIsHost || state !== 'VS_PLAYING' || vsRoundFinished || vsRoundTimer !== null) return;
-  if (Object.values(vsPlayers).filter(player => player.alive).length > 1) return;
-  if (vsHostCollisions) settleVSRound();
-  else vsRoundTimer = setTimeout(settleVSRound, 350); // Compatibilità con il relay precedente.
-}
-
-function settleVSRound() {
-  vsRoundTimer = null;
-  if (!vsIsHost || state !== 'VS_PLAYING' || vsRoundFinished) return;
-  const roster = Object.values(vsPlayers);
-  if (roster.length < 2) { endVSMatch(roster[0]?.id || null); return; }
-  const alive = roster.filter(player => player.alive);
-  if (alive.length > 1) return;
-  const roundWinnerId = alive[0]?.id || null;
-  if (roundWinnerId) {
-    vsScores[roundWinnerId] = (vsScores[roundWinnerId] || 0) + 1;
-    if (vsScores[roundWinnerId] >= VS_ROUNDS_OPTIONS[vsRoundsIndex].target) { endVSMatch(roundWinnerId); return; }
-  }
-  const payload = { roundWinnerId, vsScores };
-  sendVSEvent('round_over', payload);
-  handleVSRoundOver(payload);
-  vsRoundTimer = setTimeout(startNextVSRound, 2000);
-}
-
-function handleVSRoundOver(payload) {
-  vsRoundFinished = true;
-  if (payload.vsScores) vsScores = payload.vsScores;
-  setVSStatus(payload.roundWinnerId ? `Round: ${vsPlayers[payload.roundWinnerId]?.username || 'vittoria'}` : 'Round in pareggio.');
-  playSound('powerup');
-}
-
-function endVSMatch(winnerId) {
-  sendVSEvent('winner', { winnerId, vsScores });
-  finishVSGame(winnerId, vsScores);
-}
-
-function finishVSGame(winnerId, scores = vsScores) {
-  if (state === 'VS_WINNER') return;
-  clearTimeout(vsRoundTimer); vsRoundTimer = null; vsRoundFinished = true;
-  vsScores = scores; vsWinnerId = winnerId; state = 'VS_WINNER';
-  ArcadeGameShell.showEndActions({
-    retryLabel: 'TORNA AL MENU',
-    onRetry: () => { leaveVSRoom(); gameMode = 'story'; state = 'COVER'; },
-    onExit: exitGame
-  });
-}
-
-function updateVSPlayer() {
-  const local = vsPlayers[vsClientId]; if (!local?.alive) return;
-  updatePlayer();
-  local.x = player.x; local.y = player.y; local.facingLeft = player.facingLeft; local.moving = player.isMoving;
-  const now = performance.now();
-  if (now - vsLastMoveBroadcast > 50) {
-    vsLastMoveBroadcast = now;
-    sendVSEvent('player_move', { x: player.x, y: player.y, facingLeft: player.facingLeft, moving: player.isMoving });
-  }
-}
-
-function updateVSGame() {
-  if (vsRoundFinished) return;
-  updateVSPlayer();
-  bombs.forEach(bomb => {
-    if (!bomb.exploded) {
-      bomb.timer = Math.max(0, bomb.timer - 1);
-      if (vsIsHost && bomb.timer === 0) {
-        const cells = computeVSExplosionCells(bomb);
-        const drops = rollVSBombDrops(cells);
-        const explosion = { bombId: bomb.id, ownerId: bomb.ownerId, cells, drops };
-        sendVSEvent('bomb_explode', explosion);
-        explodeVSBomb(explosion);
-      }
-    }
-  });
-  bombs = bombs.filter(b => !b.exploded);
-  applyVSFlameDamage();
-  if (vsHostCollisions) checkVSWinner();
-  if (vsRoundFinished) return;
-  explosions.forEach(ex => ex.timer--);
-  explosions = explosions.filter(ex => ex.timer > 0);
-
-  if (!vsIsHost) return;
-  Object.values(vsPlayers).forEach(p => {
-    if (!p.alive) return;
-    const pgx = Math.floor(p.x / CELL_SIZE), pgy = Math.floor(p.y / CELL_SIZE);
-    for (let i = powerups.length - 1; i >= 0; i--) {
-      const pw = powerups[i];
-      if (pw && pw.gx === pgx && pw.gy === pgy) {
-        const pickup = { gx: pw.gx, gy: pw.gy, playerId: p.id };
-        sendVSEvent('powerup_taken', pickup);
-        applyVSPowerup(pickup);
-      }
-    }
-  });
-}
-
-function applyVSPowerup({ gx, gy, playerId }) {
-  const index = powerups.findIndex(powerup => powerup.gx === gx && powerup.gy === gy);
-  if (index < 0) return;
-  const [picked] = powerups.splice(index, 1);
-  const receiver = vsPlayers[playerId];
-  if (!receiver) return;
-  if (picked.type === 'BOMB_UP') receiver.maxBombs++;
-  else if (picked.type === 'FIRE_UP') receiver.bombRange++;
-  if (playerId !== vsClientId) return;
-  playSound('powerup');
-  player.maxBombs = receiver.maxBombs; player.bombRange = receiver.bombRange;
-  if (picked.type === 'SPEED_UP') player.speed += 0.35;
+  modeMenuAction = null; state = 'MODE_SELECT';
 }
 
 function saveScore(finalScore, { countGame = true } = {}) {
-  const storyCompleted = gameMode === 'story' && state === 'VICTORY';
+  const storyCompleted = state === 'VICTORY';
   if (finalScore <= 0 && !storyCompleted) return storyScoreQueue;
   hiScore = Math.max(hiScore, finalScore);
-  if (storyScoreEvent?.finalScore === finalScore && storyScoreEvent.countGame === countGame && storyScoreEvent.storyCompleted === storyCompleted) {
-    if (storyScoreSubmission) return storyScoreSubmission;
-  } else {
-    storyScoreEvent = { finalScore, countGame, storyCompleted, eventId: ArcadeApi.createEventId() };
-  }
-  const { eventId } = storyScoreEvent;
+  const run = storyScoreRun;
+  const eventId = countGame ? run.eventId : `${run.eventId}-checkpoint-${Math.trunc(finalScore)}`;
+  if (storyScoreEvent === eventId && storyScoreSubmission) return storyScoreSubmission;
+  storyScoreEvent = eventId;
   const submission = storyScoreQueue.then(() => ArcadeScoreManager.saveGameScore({
-    gameKey: 'cyberRun', score: finalScore, countGame, storyCompleted, eventId
+    gameKey: 'cyberRun', score: finalScore, countGame, storyCompleted, run, eventId
   }));
   storyScoreSubmission = submission;
   storyScoreQueue = submission.catch(error => {
@@ -1071,7 +649,6 @@ async function confirmScoreSubmission(options) {
 }
 
 async function exitGame() {
-  if (gameMode === 'vs') await leaveVSRoom();
   if (state === 'VICTORY' || state === 'gameover') {
     if (!(await confirmScoreSubmission())) throw new Error('Invio punteggio non riuscito.');
     await ensureStoryReset();
@@ -1161,16 +738,9 @@ function advanceMenuState() {
   lastMenuAdvanceTime = now; getAC();
   if (state === 'COVER') state = 'MODE_SELECT';
   else if (state === 'MODE_SELECT') {
-    const sel = getModeMenuOptions()[modeMenuIndex];
+    const sel = selectedModeOption();
     if (sel?.action === 'continue') continueStory();
     else if (sel?.action === 'new') startNewStoryFlow();
-    else if (sel?.action === 'vs') { gameMode = 'vs'; state = 'VS_MENU'; }
-  } else if (state === 'VS_MENU') {
-    if (vsMenuIndex === 0) createVSRoom(); else { state = 'VS_JOIN'; setVSStatus(''); showVSRoomInput(true); }
-  } else if (state === 'VS_LOBBY') {
-    const roster = Object.values(vsPlayers);
-    if (vsIsHost && roster.length >= 2 && roster.every(i => i.ready)) startVSMatch();
-    else toggleVSReady();
   } else if (state === 'STORY') state = 'RULES';
   else if (state === 'RULES') state = 'POWERUPS_INFO';
   else if (state === 'POWERUPS_INFO') state = 'CHAR_SELECT';
@@ -1187,24 +757,10 @@ document.addEventListener('keydown', e => {
   keys[e.code] = true; getAC();
   if (state === 'MODE_SELECT') {
     const opts = getModeMenuOptions();
-    if (['ArrowLeft', 'ArrowUp', 'KeyA', 'KeyW'].includes(e.code)) modeMenuIndex = (modeMenuIndex - 1 + opts.length) % opts.length;
-    if (['ArrowRight', 'ArrowDown', 'KeyD', 'KeyS'].includes(e.code)) modeMenuIndex = (modeMenuIndex + 1) % opts.length;
+    const index = opts.indexOf(selectedModeOption(opts));
+    if (['ArrowLeft', 'ArrowUp', 'KeyA', 'KeyW'].includes(e.code)) modeMenuAction = opts[(index - 1 + opts.length) % opts.length].action;
+    if (['ArrowRight', 'ArrowDown', 'KeyD', 'KeyS'].includes(e.code)) modeMenuAction = opts[(index + 1) % opts.length].action;
     if (e.code === 'Space' || e.code === 'Enter') advanceMenuState();
-  } else if (state === 'VS_MENU') {
-    if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) vsMenuIndex = 1 - vsMenuIndex;
-    if (e.code === 'Space' || e.code === 'Enter') advanceMenuState();
-  } else if (state === 'VS_JOIN') {
-    if (e.code === 'Escape') { leaveVSRoom(); state = 'VS_MENU'; }
-  } else if (state === 'VS_LOBBY') {
-    if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) {
-      changeVSCharacter(1 - vsCharacterIndex);
-    }
-    if (vsIsHost && ['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'].includes(e.code)) {
-      vsRoundsIndex = (vsRoundsIndex + 1) % VS_ROUNDS_OPTIONS.length;
-      sendVSEvent('rounds', { index: vsRoundsIndex });
-    }
-    if (e.code === 'Space') toggleVSReady();
-    if (e.code === 'Enter') { if (vsIsHost) startVSMatch(); else toggleVSReady(); }
   } else if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO'].includes(state)) {
     if (e.code === 'Space' || e.code === 'Enter') advanceMenuState();
   } else if (state === 'CHAR_SELECT') {
@@ -1214,13 +770,12 @@ document.addEventListener('keydown', e => {
   } else if (state === 'ERA_INTRO' && (e.code === 'Space' || e.code === 'Enter')) {
     state = 'playing';
   } else if ((e.code === 'KeyP' || e.code === 'Escape') && (state === 'playing' || state === 'PAUSE')) {
-    saveStoryMessage = '';
+    saveStoryMessage = storyRun?.saveConflict ? STORY_SAVE_CONFLICT_MESSAGE : '';
     if (state === 'playing') resetMovement();
     state = state === 'playing' ? 'PAUSE' : 'playing';
   } else if (state === 'PAUSE' && e.code === 'Enter') saveStoryAndExit();
   else if (state === 'PAUSE' && e.code === 'KeyS') void saveFromPause();
   else if (state === 'playing' && (e.code === 'Space' || e.code === 'KeyZ')) placeBomb();
-  else if (state === 'VS_PLAYING' && (e.code === 'Space' || e.code === 'KeyZ')) placeVSBomb();
 });
 document.addEventListener('keyup', e => { keys[e.code] = false; });
 window.addEventListener('blur', () => {
@@ -1231,6 +786,7 @@ function keyPressed(code) { return !!keys[code]; }
 
 const joyZone = document.getElementById('joyZone');
 const joyKnob = document.getElementById('joyKnob');
+let joyPointerId = null;
 
 function handleJoyMove(clientX, clientY) {
   const rect = joyZone.getBoundingClientRect();
@@ -1245,26 +801,33 @@ function handleJoyMove(clientX, clientY) {
   }
 }
 
-function resetJoy() {
+function resetJoy(event) {
+  if (event && event.pointerId !== joyPointerId) return;
+  joyPointerId = null;
   joyActive = false; moveUp = false; moveDown = false; moveLeft = false; moveRight = false;
   joyKnob.style.transform = `translate(-50%, -50%)`;
 }
 
-joyZone.addEventListener('pointerdown', e => { joyActive = true; joyZone.setPointerCapture(e.pointerId); getAC(); handleJoyMove(e.clientX, e.clientY); });
-joyZone.addEventListener('pointermove', e => { if (joyActive) handleJoyMove(e.clientX, e.clientY); });
+joyZone.addEventListener('pointerdown', e => {
+  if (joyPointerId !== null) return;
+  joyPointerId = e.pointerId;
+  joyActive = true;
+  joyZone.setPointerCapture(e.pointerId);
+  getAC();
+  handleJoyMove(e.clientX, e.clientY);
+});
+joyZone.addEventListener('pointermove', e => {
+  if (joyActive && e.pointerId === joyPointerId) handleJoyMove(e.clientX, e.clientY);
+});
 joyZone.addEventListener('pointerup', resetJoy);
 joyZone.addEventListener('pointercancel', resetJoy);
+joyZone.addEventListener('lostpointercapture', resetJoy);
 
-function bindFireBtn(id) {
-  const el = document.getElementById(id); if (!el) return;
-  el.addEventListener('click', () => {
-    getAC();
-    if (['COVER', 'MODE_SELECT', 'VS_MENU', 'VS_LOBBY', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'ERA_INTRO'].includes(state)) advanceMenuState();
-    else if (state === 'playing') placeBomb();
-    else if (state === 'VS_PLAYING') placeVSBomb();
-  });
-}
-bindFireBtn('btnBomb');
+document.getElementById('btnBomb')?.addEventListener('click', () => {
+  getAC();
+  if (['COVER', 'MODE_SELECT', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'ERA_INTRO'].includes(state)) advanceMenuState();
+  else if (state === 'playing') placeBomb();
+});
 
 function selectBoss(bossKey) {
   currentBoss = CHARACTERS[bossKey]; canvas.style.borderColor = currentBoss.primary; startGame();
@@ -1276,6 +839,7 @@ let storyBlocksWithoutDrop = 0;
 let player = { x: 1.5 * CELL_SIZE, y: 1.5 * CELL_SIZE, w: 12, h: 12, maxBombs: 1, bombRange: 1, speed: 2.1, isMoving: false, facingLeft: false, invTimer: 0 };
 
 function startGame() {
+  storyScoreRun = ArcadeScoreManager.createScoreRun();
   storyScoreSubmission = null; storyScoreEvent = null; score = 0; lives = 3; level = 1; currentEraIndex = 1; storyBlocksWithoutDrop = 0;
   saveStoryMessage = ''; resetMovement();
   loadLevel({ skipStorySave: true }); state = 'ERA_INTRO'; saveStoryProgress();
@@ -1329,7 +893,7 @@ function loadLevel(options = {}) {
       enemies.push({ id: i, isBoss: false, era: mType, gx: ec, gy: er, x: ec * CELL_SIZE + CELL_SIZE / 2, y: er * CELL_SIZE + CELL_SIZE / 2, dirX: Math.random() < 0.5 ? 1 : -1, dirY: 0, hp: enemyHp, maxHp: enemyHp, hitTimer: 0, speed: 0.82 + mType * 0.08 + Math.min(level * 0.006, 0.28) });
     }
   }
-  if (gameMode === 'story' && !options.skipStorySave) saveStoryProgress();
+  if (!options.skipStorySave) saveStoryProgress();
 }
 
 function placeBomb() {
@@ -1435,7 +999,6 @@ function updatePlayer() {
   if (player.isMoving) animTimer++;
 
   if (player.invTimer > 0) player.invTimer--;
-  if (gameMode === 'vs') return;
   let pGx = Math.floor(player.x / CELL_SIZE), pGy = Math.floor(player.y / CELL_SIZE);
 
   for (let i = powerups.length - 1; i >= 0; i--) {
@@ -1572,7 +1135,13 @@ function finishStory(endState) {
   ArcadeGameShell.showEndActions({ onRetry: async () => {
     if (!(await confirmScoreSubmission())) throw new Error('Invio punteggio non riuscito.');
     await ensureStoryReset();
-    state = 'CHAR_SELECT';
+    if (storyRun?.saveConflict) {
+      await waitForStoryService(loadStoryProgress());
+      modeMenuAction = null;
+      state = 'MODE_SELECT';
+    } else {
+      state = 'CHAR_SELECT';
+    }
   }, onExit: exitGame });
 }
 
@@ -1583,7 +1152,7 @@ function hitPlayer() {
   else { player.x = 1.5 * CELL_SIZE; player.y = 1.5 * CELL_SIZE; }
 }
 
-function drawGameWorld(showStoryPlayer = true) {
+function drawGameWorld() {
   ctx.fillStyle = '#111f28';
   ctx.fillRect(0, HUD_HEIGHT, CANVAS_W, CANVAS_H - HUD_HEIGHT);
   ctx.strokeStyle = '#29424b'; ctx.lineWidth = 1;
@@ -1594,7 +1163,7 @@ function drawGameWorld(showStoryPlayer = true) {
     for (let c = 0; c < COLS; c++) if (map[r][c] !== 0) drawSingleBlock(r, c);
     bombs.forEach(b => { if (b && !b.exploded && b.gy === r) drawSingleBomb(b); });
     enemies.forEach(e => { if (e && Math.floor(e.y / CELL_SIZE) === r) drawSingleEnemy(e); });
-    if (showStoryPlayer && Math.floor(player.y / CELL_SIZE) === r) drawSinglePlayer();
+    if (Math.floor(player.y / CELL_SIZE) === r) drawSinglePlayer();
   }
 }
 
@@ -1775,7 +1344,7 @@ function drawHUD() {
   }
 }
 
-function drawVSButton(x, y, width, height, label, selected, color) {
+function drawMenuButton(x, y, width, height, label, selected, color) {
   ctx.fillStyle = menuColors.shadow;
   ctx.fillRect(x + 1, y + 3, width - 2, height);
   drawMenuPanel(x, y, width, height, selected ? color : menuColors.key, selected ? color : menuColors.edge);
@@ -1784,134 +1353,34 @@ function drawVSButton(x, y, width, height, label, selected, color) {
 
 function drawModeSelect() {
   drawMenuSurface();
-  drawMenuText('SCEGLI MODALITÀ', CANVAS_W / 2, 54, headingFont(35));
+  drawMenuText('STORIA', CANVAS_W / 2, 54, headingFont(35));
   const options = getModeMenuOptions();
-  if (modeMenuIndex >= options.length) modeMenuIndex = 0;
-  const bH = options.length === 3 ? 62 : 74, startY = options.length === 3 ? 112 : 140;
-  options.forEach((opt, idx) => drawVSButton(42, startY + idx * (bH + 14), CANVAS_W - 84, bH, opt.label, modeMenuIndex === idx, menuColors.gold));
+  const selected = selectedModeOption(options);
+  const { top, height, gap } = STORY_MENU_BUTTON;
+  options.forEach((opt, idx) => drawMenuButton(42, top + idx * (height + gap), CANVAS_W - 84, height, opt.label, opt === selected, menuColors.gold));
   if (storyMenuMessage) drawMenuText(storyMenuMessage, CANVAS_W / 2, 346, labelFont(11), menuColors.coral);
   drawMenuText('FRECCE E INVIO · O TOCCA', CANVAS_W / 2, 370, labelFont(12), menuColors.muted);
-}
-
-function drawVSMenu() {
-  drawMenuSurface();
-  drawMenuText('MULTIPLAYER VS', CANVAS_W / 2, 62, headingFont(35), menuColors.cyan);
-  drawVSButton(28, 150, 130, 74, 'CREA PARTITA', vsMenuIndex === 0, menuColors.gold);
-  drawVSButton(180, 150, 130, 74, 'UNISCITI', vsMenuIndex === 1, menuColors.gold);
-  drawWrappedText('Il creatore avvia quando tutti hanno scelto e sono pronti.', CANVAS_W / 2, 278, CANVAS_W - 66, 18, labelFont(14), menuColors.paper);
-  if (vsStatusMessage) drawWrappedText(vsStatusMessage, CANVAS_W / 2, 338, CANVAS_W - 34, 16, labelFont(13), menuColors.coral);
-}
-
-function drawVSJoin() {
-  drawMenuSurface();
-}
-
-function drawVSLobby() {
-  drawMenuSurface();
-  drawMenuText(`STANZA: ${vsRoomCode}`, CANVAS_W / 2, 23, countFont(20), menuColors.gold);
-  drawMenuText('CONDIVIDI IL CODICE', CANVAS_W / 2, 42, labelFont(13), menuColors.muted);
-
-  const local = vsPlayers[vsClientId];
-  if (!local) { drawMenuText(vsStatusMessage || 'CONNESSIONE...', CANVAS_W / 2, 210, headingFont(25), menuColors.gold); return; }
-  const slot = VS_SLOTS[local.slotIndex];
-  drawMenuText(`RUOLO: ${slot.label} (${slot.corner})`, CANVAS_W / 2, 62, labelFont(13), menuColors.paper);
-
-  const character = CHARACTERS[getVSCharacterKey()];
-  if (character.portrait?.complete && character.portrait.naturalWidth) {
-    ctx.save(); ctx.beginPath(); ctx.roundRect(CANVAS_W / 2 - 40, 78, 80, 72, 8); ctx.clip();
-    ctx.drawImage(character.portrait, CANVAS_W / 2 - 40, 78, 80, 72); ctx.restore();
-    ctx.strokeStyle = menuColors.edge; ctx.lineWidth = 1; ctx.strokeRect(CANVAS_W / 2 - 40, 78, 80, 72);
-  }
-  drawMenuText(`◄ ${character.name} ►`, CANVAS_W / 2, 164, headingFont(16), slot.hex);
-
-  const roundOpt = VS_ROUNDS_OPTIONS[vsRoundsIndex];
-  drawVSButton(42, 182, CANVAS_W - 84, 34, `VINCE CHI ARRIVA A ${roundOpt.target}`, vsIsHost, menuColors.gold);
-
-  Object.values(vsPlayers).sort((a, b) => a.slotIndex - b.slotIndex).forEach((item, index) => {
-    const itemSlot = VS_SLOTS[item.slotIndex];
-    ctx.fillStyle = itemSlot.hex; ctx.fillRect(18, 234 + index * 22, 3, 16);
-    drawMenuText(`${itemSlot.label}: ${item.username} · ${item.ready ? 'PRONTO' : 'ATTESA'}`, 26, 242 + index * 22, labelFont(12), menuColors.paper, 'left');
-  });
-
-  const canStart = Object.keys(vsPlayers).length >= 2 && Object.values(vsPlayers).every(item => item.ready);
-  drawVSButton(vsIsHost ? 22 : 76, 346, vsIsHost ? 140 : 186, 49, local.ready ? 'PRONTO ✓' : 'SONO PRONTO', local.ready, menuColors.cyan);
-  if (vsIsHost) drawVSButton(176, 346, 140, 49, 'AVVIA ►', canStart, menuColors.gold);
-  if (vsStatusMessage) drawWrappedText(vsStatusMessage, CANVAS_W / 2, 414, CANVAS_W - 26, 12, labelFont(12), menuColors.coral);
-}
-
-function drawVSPlayer(item) {
-  if (!item.alive) return;
-  const image = ASSETS.VS_SPRITES[item.character]?.[item.color], py = item.y + HUD_HEIGHT;
-  ctx.save();
-  if (item.facingLeft) { ctx.translate(item.x, py); ctx.scale(-1, 1); ctx.translate(-item.x, -py); }
-  if (image?.complete && image.naturalWidth) {
-    const frameW = image.naturalWidth / 5, activeFrame = item.moving ? Math.floor(animTimer / 5) % 5 : 0;
-    ctx.drawImage(image, activeFrame * frameW, 0, frameW, image.naturalHeight, item.x - 15, py - 17, 30, 30);
-  } else {
-    ctx.fillStyle = VS_SLOTS[item.slotIndex].hex; ctx.beginPath(); ctx.arc(item.x, py, 11, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.restore();
-  drawCrispText(item.username, item.x, py - 21, '900 7px Courier New', VS_SLOTS[item.slotIndex].hex, 'center', '#000000', 2);
-}
-
-function drawVSGame() {
-  drawGameWorld(false);
-
-  ctx.fillStyle = menuColors.sheet; ctx.fillRect(0, 0, CANVAS_W, HUD_HEIGHT);
-  ctx.fillStyle = VS_SLOTS[vsLocalSlot || 0].hex; ctx.fillRect(0, HUD_HEIGHT - 2, CANVAS_W, 2);
-
-  const activePlayers = Object.values(vsPlayers).filter(i => i.alive).length;
-  const totalPlayers = Object.keys(vsPlayers).length;
-  const opt = VS_ROUNDS_OPTIONS[vsRoundsIndex];
-
-  drawMenuText(`STANZA: ${vsRoomCode}`, 10, 15, countFont(11), menuColors.paper, 'left');
-  drawMenuText(`IN VITA: ${activePlayers}/${totalPlayers}`, 10, 31, countFont(10), menuColors.cyan, 'left');
-
-  drawMenuText(`ROUND ${vsCurrentRound}`, CANVAS_W / 2, 14, headingFont(17), menuColors.gold);
-  drawMenuText(opt.label, CANVAS_W / 2, 31, labelFont(11), menuColors.paper);
-
-  const myScore = vsScores[vsClientId] || 0;
-  drawMenuText(`VITTORIE TU: ${myScore}`, CANVAS_W - 10, 23, countFont(10), menuColors.paper, 'right');
-
-  Object.values(vsPlayers).forEach(drawVSPlayer);
-  if (vsRoundFinished && vsStatusMessage) {
-    drawMenuPanel(35, CANVAS_H / 2 - 27, CANVAS_W - 70, 54);
-    drawWrappedText(vsStatusMessage, CANVAS_W / 2, CANVAS_H / 2, CANVAS_W - 84, 17, labelFont(15), menuColors.gold);
-  }
-}
-
-function drawVSWinner() {
-  drawMenuSurface();
-  const top = shortLandscape?.matches ? 12 : 40;
-  const step = shortLandscape?.matches ? 29 : 38;
-  drawMenuPanel(20, top, CANVAS_W - 40, step * 6);
-  const winner = vsWinnerId ? vsPlayers[vsWinnerId] : null, winnerSlot = winner ? VS_SLOTS[winner.slotIndex] : null;
-  drawMenuText('PARTITA TERMINATA', CANVAS_W / 2, top + step, labelFont(14), menuColors.muted);
-  drawMenuText(winner ? 'VINCITORE MATCH!' : 'PAREGGIO!', CANVAS_W / 2, top + step * 2, headingFont(31), menuColors.gold);
-  if (winner) {
-    drawWrappedText(winner.username, CANVAS_W / 2, top + step * 3, CANVAS_W - 64, 21, headingFont(24), winnerSlot.hex);
-    drawMenuText(`${winnerSlot.label} • ${winner.character}`, CANVAS_W / 2, top + step * 4, labelFont(14));
-    drawMenuText(`VITTORIE TOTALI: ${vsScores[winner.id] || 0}`, CANVAS_W / 2, top + step * 5, countFont(13), menuColors.cyan);
-  }
 }
 
 function drawScreens() {
   const W = CANVAS_W, H = CANVAS_H;
   if (state === 'MODE_SELECT') { drawModeSelect(); return; }
-  if (state === 'VS_MENU') { drawVSMenu(); return; }
-  if (state === 'VS_JOIN') { drawVSJoin(); return; }
-  if (state === 'VS_LOBBY') { drawVSLobby(); return; }
-  if (state === 'VS_WINNER') { drawVSWinner(); return; }
   if (state === 'CHAR_SELECT') { drawMenuSurface(); return; }
 
   if (state === 'COVER') {
-    if (ASSETS.COVER?.complete && ASSETS.COVER.naturalWidth !== 0) ctx.drawImage(ASSETS.COVER, 0, 0, W, H);
-    else {
+    if (!ASSETS.COVER.complete || ASSETS.COVER.naturalWidth === 0) {
       drawMenuSurface();
       drawMenuText('CYBER RUN: BOMBER', W / 2, 180, headingFont(34), menuColors.cyan);
       drawMenuText('AGENCY ARCADE', W / 2, 220, headingFont(21), menuColors.gold);
+    } else if (!hasCoverLayer) {
+      // Older pages remove the image with the loading overlay.
+      const { naturalWidth, naturalHeight } = ASSETS.COVER;
+      const scale = Math.max(W / naturalWidth, H / naturalHeight);
+      const width = naturalWidth * scale;
+      const height = naturalHeight * scale;
+      ctx.drawImage(ASSETS.COVER, (W - width) / 2, (H - height) / 2, width, height);
     }
-    drawVSButton((W - 200) / 2, H - 58, 200, 44, 'GIOCA ►', true, menuColors.gold);
+    drawMenuButton((W - 200) / 2, H - 58, 200, 44, 'GIOCA ►', true, menuColors.gold);
     return;
   }
 
@@ -1931,7 +1400,7 @@ function drawScreens() {
       'Piazza le bombe di Cleanup, fai saltare i file spazzatura e salva più grafiche possibile prima delle 18:30!',
       32, 283, W - 64, 20, labelFont(15), menuColors.gold, 'left'
     );
-    drawVSButton((W - 192) / 2, H - 58, 192, 44, 'CONTINUA ►', true, menuColors.gold);
+    drawMenuButton((W - 192) / 2, H - 58, 192, 44, 'CONTINUA ►', true, menuColors.gold);
     return;
   }
 
@@ -2002,7 +1471,7 @@ function drawScreens() {
     if (ASSETS.BOMBA.complete && ASSETS.BOMBA.naturalWidth) ctx.drawImage(ASSETS.BOMBA, 238, controlsY - 16, 32, 32);
     drawMenuText('BOMBA', 254, 359, labelFont(12));
 
-    drawVSButton((W - 220) / 2, H - 52, 220, 43, 'TOCCA PER CONTINUARE', true, menuColors.gold);
+    drawMenuButton((W - 220) / 2, H - 52, 220, 43, 'TOCCA PER CONTINUARE', true, menuColors.gold);
     return;
   }
 
@@ -2024,7 +1493,7 @@ function drawScreens() {
       drawMenuText(item.title, 62, y + 18, headingFont(17), menuColors.cyan, 'left');
       drawMenuText(item.desc, 62, y + 38, labelFont(13), menuColors.paper, 'left');
     });
-    drawVSButton((W - 192) / 2, H - 58, 192, 44, 'CONTINUA ►', true, menuColors.gold);
+    drawMenuButton((W - 192) / 2, H - 58, 192, 44, 'CONTINUA ►', true, menuColors.gold);
     return;
   }
 
@@ -2074,7 +1543,7 @@ function drawScreens() {
     }
     drawMenuText(`MOLTIPLICATORE: x${currentBoss.scoreMult}`, W / 2, 313, countFont(11), menuColors.cyan);
     drawMenuText('Pulisci il server dai file corrotti!', W / 2, 332, labelFont(13));
-    drawVSButton((W - 200) / 2, 348, 200, 46, 'INIZIA STAGE ►', true, menuColors.gold);
+    drawMenuButton((W - 200) / 2, 348, 200, 46, 'INIZIA STAGE ►', true, menuColors.gold);
     return;
   }
 
@@ -2082,10 +1551,10 @@ function drawScreens() {
     ctx.fillStyle = '#061119d9'; ctx.fillRect(0, 0, W, H);
     drawMenuPanel(31, 57, W - 62, 294);
     drawMenuText('IN PAUSA', W / 2, 86, headingFont(35), menuColors.paper);
-    drawVSButton(55, 120, W - 110, 50, 'RIPRENDI', true, menuColors.gold);
+    drawMenuButton(55, 120, W - 110, 50, 'RIPRENDI', true, menuColors.gold);
     if (storyWithoutSave) drawMenuText('PARTITA SENZA SALVATAGGIO', W / 2, 210, labelFont(13), menuColors.muted);
-    else drawVSButton(55, 185, W - 110, 50, 'SALVA PARTITA', false, menuColors.cyan);
-    drawVSButton(55, 250, W - 110, 50, storyWithoutSave ? 'ESCI' : 'SALVA ED ESCI', false, menuColors.cyan);
+    else drawMenuButton(55, 185, W - 110, 50, 'SALVA PARTITA', false, menuColors.cyan);
+    drawMenuButton(55, 250, W - 110, 50, storyWithoutSave ? 'ESCI' : 'SALVA ED ESCI', false, menuColors.cyan);
     drawWrappedText(saveStoryMessage, W / 2, 326, W - 88, 14, labelFont(13), menuColors.cyan);
     return;
   }
@@ -2114,28 +1583,10 @@ canvas.addEventListener('pointerdown', e => {
   if (x < 0 || y < 0 || x > CANVAS_W || y > CANVAS_H) return;
   if (['COVER', 'STORY', 'RULES', 'POWERUPS_INFO'].includes(state)) { advanceMenuState(); return; }
   if (state === 'MODE_SELECT') {
-    const opts = getModeMenuOptions(), bH = opts.length === 3 ? 62 : 74, startY = opts.length === 3 ? 112 : 140;
-    const idx = Math.floor((y - startY) / (bH + 14));
-    if (idx >= 0 && idx < opts.length && y <= startY + idx * (bH + 14) + bH) { modeMenuIndex = idx; advanceMenuState(); }
-    return;
-  }
-  if (state === 'VS_MENU') {
-    if (y >= 150 && y <= 224 && ((x >= 28 && x <= 158) || (x >= 180 && x <= 310))) {
-      vsMenuIndex = x < CANVAS_W / 2 ? 0 : 1; advanceMenuState();
-    }
-    return;
-  }
-  if (state === 'VS_JOIN') return;
-  if (state === 'VS_LOBBY') {
-    if (x >= 42 && x <= CANVAS_W - 42 && y >= 182 && y <= 216 && vsIsHost) {
-      vsRoundsIndex = (vsRoundsIndex + 1) % VS_ROUNDS_OPTIONS.length;
-      sendVSEvent('rounds', { index: vsRoundsIndex });
-    } else if (y >= 78 && y <= 172) {
-      changeVSCharacter(x < CANVAS_W / 2 ? 0 : 1);
-    } else if (y >= 346 && y <= 395) {
-      if (vsIsHost && x >= 176 && x <= 316) startVSMatch();
-      else if (vsIsHost ? x >= 22 && x <= 162 : x >= 76 && x <= 262) toggleVSReady();
-    }
+    const opts = getModeMenuOptions();
+    const { top, height, gap } = STORY_MENU_BUTTON;
+    const idx = Math.floor((y - top) / (height + gap));
+    if (idx >= 0 && idx < opts.length && y <= top + idx * (height + gap) + height) { modeMenuAction = opts[idx].action; advanceMenuState(); }
     return;
   }
   if (state === 'ERA_INTRO') { if (x >= (CANVAS_W - 200) / 2 && x <= (CANVAS_W + 200) / 2 && y >= 348 && y <= 394) state = 'playing'; return; }
@@ -2149,7 +1600,6 @@ canvas.addEventListener('pointerdown', e => {
 function update() {
   frame++;
   if (shakeTime > 0) shakeTime--;
-  if (state === 'VS_PLAYING') { updateVSGame(); return; }
   if (state !== 'playing') return;
   if (storyHintTicks > 0) storyHintTicks--;
   updatePlayer(); updateEnemies(); updateBombsAndExplosions();
@@ -2159,14 +1609,18 @@ function draw() {
   const hidePause = !['playing', 'PAUSE'].includes(state);
   if (btnPauseStory.hidden !== hidePause) btnPauseStory.hidden = hidePause;
   updateFighterPicker();
+  const showingCover = state === 'COVER' && hasCoverLayer;
+  canvasContainer.classList.toggle('file-cover-active', showingCover);
   ctx.save();
-  if (shakeTime > 0) ctx.translate((Math.random() - 0.5) * shakeMag, (Math.random() - 0.5) * shakeMag);
-  ctx.fillStyle = menuColors.ground; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  if (showingCover) ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+  else {
+    if (shakeTime > 0) ctx.translate((Math.random() - 0.5) * shakeMag, (Math.random() - 0.5) * shakeMag);
+    ctx.fillStyle = menuColors.ground; ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  }
 
-  if (VS_MENU_STATES.includes(state) || ['COVER', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT'].includes(state)) {
+  if (['COVER', 'MODE_SELECT', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT'].includes(state)) {
     drawScreens(); ctx.restore(); return;
   }
-  if (state === 'VS_PLAYING') { drawVSGame(); ctx.restore(); return; }
 
   drawGameWorld(); drawHUD();
   if (['ERA_INTRO', 'PAUSE', 'gameover', 'VICTORY'].includes(state)) drawScreens();
@@ -2188,7 +1642,10 @@ function loop(timestamp) {
   requestAnimationFrame(loop);
 }
 
-requestAnimationFrame(loop);
+requestAnimationFrame(now => {
+  loop(now);
+  ArcadeGameShell.finishBoot?.();
+});
 
 ArcadeApi.getSession().then(user => {
   hiScore = Math.max(hiScore, ArcadeScoreManager.normalizeStats(user.stats).cyberRun);

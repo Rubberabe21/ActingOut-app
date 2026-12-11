@@ -2,6 +2,10 @@ const ArcadeGameShell = (() => {
   const modalOpeners = new WeakMap();
   const trappedModals = new WeakSet();
 
+  function finishBoot() {
+    document.getElementById('arcade-boot')?.remove();
+  }
+
   function renderAudioOptions(musicButton, sfxButton) {
     const musicMuted = window.AudioManager
       ? AudioManager.isMusicMuted()
@@ -205,6 +209,7 @@ const ArcadeGameShell = (() => {
   return {
     bindAudioOptions,
     bindModalTransition,
+    finishBoot,
     hideModal,
     isSfxAllowed,
     navigateToHub,

@@ -89,7 +89,7 @@ function createRealtimeServer({ origin, path = '/arcade-ws' }) {
     const id = randomUUID();
     const roundsIndex = [0, 1, 2].includes(message.roundsIndex) ? message.roundsIndex : 0;
     const room = creating
-      ? { code, hostId: id, members: new Map(), stage: 'lobby', round: 1, roundsIndex, seed: null, scores: {}, sequence: 0 }
+      ? { code, hostId: id, members: new Map(), stage: 'lobby', round: 1, roundsIndex, seed: null, scores: {}, sequence: 0, paused: false }
       : rooms.get(code);
     const error = !room ? 'room_not_found'
       : room.stage !== 'lobby' ? 'in_progress'
@@ -154,6 +154,18 @@ function createRealtimeServer({ origin, path = '/arcade-ws' }) {
       snapshot(room);
       return;
     }
+    if (event === 'host_pause') {
+      if (!host || (room.stage !== 'playing' && room.stage !== 'break') ||
+          typeof payload.paused !== 'boolean' || room.paused === payload.paused) return;
+      room.paused = payload.paused;
+      broadcast(room, {
+        type: 'event',
+        event,
+        payload: { paused: room.paused, senderId: member.id, round: room.round }
+      }, socket);
+      return;
+    }
+    if (room.paused) return;
     if (event === 'game_start' && host) {
       startRound(socket, room);
       return;

@@ -61,7 +61,7 @@ function saveScore(PDO $db, ?array $session, array $body): array
         invalidInput('Risultato non valido.');
     }
     if ($score === 0 && !$completed) {
-        return ['user' => publicUser($actor, $db)];
+        return ['user' => publicUser($actor, $db), 'acceptedEventId' => $eventId];
     }
 
     $user = transaction($db, static function () use ($db, $session, $body, $game, $column, $score, $countGame, $completed, $eventId): array {
@@ -87,7 +87,7 @@ function saveScore(PDO $db, ?array $session, array $body): array
             [$score, $games, $invadersCompleted, $user['id']]);
         return array_replace($user, [$column => $score, 'games_played' => $games, 'feedback_invaders_story_completed' => $invadersCompleted]);
     });
-    return ['user' => publicUser($user, $db)];
+    return ['user' => publicUser($user, $db), 'acceptedEventId' => $eventId];
 }
 
 function mergeGuestProgress(PDO $db, string $accountId, string $guestId): void
@@ -161,10 +161,11 @@ function loadStory(PDO $db, ?array $session, array $body): array
     $game = storyGame($body);
     $saved = query($db, 'SELECT save_data, updated_at FROM arcade_story_saves
                         WHERE user_id = ? AND game = ?', [$user['id'], $game])->fetch();
-    return [
-        'save' => $saved ? json_decode($saved['save_data'], false, 32, JSON_THROW_ON_ERROR) : null,
-        'version' => $saved ? $saved['updated_at'] : null,
-    ];
+    $save = $saved ? json_decode($saved['save_data'], false, 32, JSON_THROW_ON_ERROR) : null;
+    if ($save instanceof stdClass) {
+        unset($save->arcadeWriteFingerprint);
+    }
+    return ['save' => $save, 'version' => $saved ? $saved['updated_at'] : null];
 }
 
 function isGameNumber(mixed $value): bool
@@ -214,18 +215,57 @@ function validatedStory(mixed $save): stdClass
     return $save;
 }
 
+function storyExpectedVersion(array $body): ?string
+{
+    $version = $body['expectedVersion'] ?? null;
+    if ($version !== null && (!is_string($version)
+        || !preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?\z/', $version))) {
+        invalidInput('Versione del salvataggio non valida.');
+    }
+    return $version;
+}
+
 function saveStory(PDO $db, ?array $session, array $body): array
 {
     $game = storyGame($body);
+    if (!array_key_exists('expectedVersion', $body)) {
+        invalidInput('Versione del salvataggio mancante. Ricarica la pagina.');
+    }
+    $expectedVersion = storyExpectedVersion($body);
     $save = validatedStory($body['save'] ?? null);
-    $encoded = json_encode($save, JSON_THROW_ON_ERROR);
-    $version = transaction($db, static function () use ($db, $session, $body, $game, $encoded): string {
+    unset($save->arcadeWriteFingerprint);
+    $writeId = $body['writeId'] ?? null;
+    if ($writeId !== null && (!is_string($writeId) || !preg_match('/\A[a-zA-Z0-9_-]{1,64}\z/', $writeId))) {
+        invalidInput('Identificatore del salvataggio non valido.');
+    }
+    $stored = clone $save;
+    $fingerprint = null;
+    if ($writeId !== null) {
+        // A retry can recover a lost response while that exact write is still current.
+        $fingerprint = hash('sha256', json_encode([$writeId, $expectedVersion, $save], JSON_THROW_ON_ERROR));
+        $stored->arcadeWriteFingerprint = $fingerprint;
+    }
+    $encoded = json_encode($stored, JSON_THROW_ON_ERROR);
+    $version = transaction($db, static function () use ($db, $session, $body, $game, $expectedVersion, $fingerprint, $encoded): string {
         $user = lockSessionUser($db, $session, $body);
+        $key = [$user['id'], $game];
+        $current = query($db, 'SELECT save_data, updated_at FROM arcade_story_saves
+                              WHERE user_id = ? AND game = ? FOR UPDATE', $key)->fetch();
+        $currentVersion = $current ? $current['updated_at'] : null;
+        if ($currentVersion !== $expectedVersion) {
+            if ($current && $fingerprint !== null) {
+                $currentSave = json_decode($current['save_data'], false, 32, JSON_THROW_ON_ERROR);
+                if (($currentSave->arcadeWriteFingerprint ?? null) === $fingerprint) {
+                    return $currentVersion;
+                }
+            }
+            throw new ApiError(409, 'STORY_SAVE_CONFLICT', 'Il salvataggio della storia è cambiato.');
+        }
         query($db, 'INSERT INTO arcade_story_saves (user_id, game, save_data) VALUES (?, ?, ?)
-                    ON DUPLICATE KEY UPDATE save_data = VALUES(save_data), updated_at = CURRENT_TIMESTAMP(6)',
-            [$user['id'], $game, $encoded]);
-        return query($db, 'SELECT updated_at FROM arcade_story_saves WHERE user_id = ? AND game = ?',
-            [$user['id'], $game])->fetchColumn();
+                    ON DUPLICATE KEY UPDATE save_data = VALUES(save_data),
+                        updated_at = GREATEST(CURRENT_TIMESTAMP(6), TIMESTAMPADD(MICROSECOND, 1, updated_at))',
+            [...$key, $encoded]);
+        return query($db, 'SELECT updated_at FROM arcade_story_saves WHERE user_id = ? AND game = ?', $key)->fetchColumn();
     });
     return ['save' => $save, 'version' => $version];
 }
@@ -233,11 +273,7 @@ function saveStory(PDO $db, ?array $session, array $body): array
 function clearStory(PDO $db, ?array $session, array $body): array
 {
     $game = storyGame($body);
-    $expectedVersion = $body['expectedVersion'] ?? null;
-    if ($expectedVersion !== null && (!is_string($expectedVersion)
-        || !preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?\z/', $expectedVersion))) {
-        invalidInput('Versione del salvataggio non valida.');
-    }
+    $expectedVersion = storyExpectedVersion($body);
     $cleared = transaction($db, static function () use ($db, $session, $body, $game, $expectedVersion): bool {
         $user = lockSessionUser($db, $session, $body);
         $key = [$user['id'], $game];

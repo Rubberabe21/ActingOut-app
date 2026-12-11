@@ -221,21 +221,22 @@ function playSound(type) {
   } catch (e) {}
 }
 
-const imgCover = new Image(); imgCover.src = 'assets/copertina.png';
-const imgGiulia = new Image(); imgGiulia.src = 'assets/giulia.png';
-const imgTobi = new Image();   imgTobi.src = 'assets/tobi.png';
-const imgDave = new Image();   imgDave.src = 'assets/dave.png';
-const imgLuca = new Image();   imgLuca.src = 'assets/luca.png';
+const imgCover = document.getElementById('arcade-boot-cover') || new Image();
+if (!imgCover.src) imgCover.src = 'assets/copertina.webp';
+const imgGiulia = new Image(); imgGiulia.src = 'assets/giulia.webp';
+const imgTobi = new Image();   imgTobi.src = 'assets/tobi.webp';
+const imgDave = new Image();   imgDave.src = 'assets/dave.webp';
+const imgLuca = new Image();   imgLuca.src = 'assets/luca.webp';
 
 const pickupImages = {};
 [
-  ['AUTO_SAVE', 'autosave.png'],
-  ['PROXY_ON', 'proxy2X.png'],
-  ['CACHE_BOOST', 'chacheboost.png'],
-  ['GUARD', 'render.png'],
-  ['EXTRA_LIFE', 'Undolife.png'],
-  ['DROP_FRAME', 'dropframe.png'],
-  ['DISK_FULL', 'buffering.png']
+  ['AUTO_SAVE', 'autosave.webp'],
+  ['PROXY_ON', 'proxy2X.webp'],
+  ['CACHE_BOOST', 'chacheboost.webp'],
+  ['GUARD', 'render.webp'],
+  ['EXTRA_LIFE', 'Undolife.webp'],
+  ['DROP_FRAME', 'dropframe.webp'],
+  ['DISK_FULL', 'buffering.webp']
 ].forEach(([key, file]) => {
   const image = new Image();
   image.src = `assets/potenziamenti/${file}`;
@@ -363,7 +364,7 @@ ArcadeApi.getSession().then(user => {
   highScore = Math.max(highScore, ArcadeScoreManager.normalizeStats(user.stats).deadlineDrive);
 }).catch(error => console.warn('Record non disponibile:', error));
 let scoreSaveTask = null;
-let scoreEventId = null;
+let scoreRun = null;
 let deliveryComplete = false;
 let gameNavigationTask = null;
 let lives = 3;
@@ -576,7 +577,7 @@ function resetPlayer() {
 function startGame() {
   clearMovement();
   scoreSaveTask = null;
-  scoreEventId = null;
+  scoreRun = ArcadeScoreManager.createScoreRun();
   deliveryComplete = false;
   currentTheme = CHARACTERS[CHARACTER_LIST[selectedCharIndex]];
   score = 0;
@@ -1735,17 +1736,14 @@ function saveScore() {
   const completedScore = score;
   if (completedScore <= 0 && !deliveryComplete) return Promise.resolve();
   highScore = Math.max(highScore, completedScore);
-
-  scoreSaveTask = Promise.resolve().then(() => {
-    scoreEventId ??= ArcadeApi.createEventId();
-    return ArcadeScoreManager.saveGameScore({
-      gameKey: 'deadlineDrive', score: completedScore, storyCompleted: deliveryComplete, eventId: scoreEventId
-    });
+  const task = ArcadeScoreManager.saveGameScore({
+    gameKey: 'deadlineDrive', score: completedScore, storyCompleted: deliveryComplete, run: scoreRun
   }).catch(error => {
-    scoreSaveTask = null;
+    if (scoreSaveTask === task) scoreSaveTask = null;
     throw error;
   });
-  return scoreSaveTask;
+  scoreSaveTask = task;
+  return task;
 }
 
 function reportScoreSaveFailure(error) {
@@ -1790,9 +1788,11 @@ function update() {
     if (gameState === 'playing') updatePlayer();
     if (lastDeliveryTick && gameState === 'playing' && !deliveryComplete && !panicModeActive && panicCooldown > 0) {
       deliveryComplete = true;
+      highScore = Math.max(highScore, score);
       showSaveBanner('CONSEGNA COMPLETATA');
       ArcadeScoreManager.saveGameScore({
-        gameKey: 'deadlineDrive', score, countGame: false, storyCompleted: true
+        gameKey: 'deadlineDrive', score, countGame: false, storyCompleted: true,
+        run: scoreRun, eventId: `${scoreRun.eventId}-delivery`
       }).catch(reportScoreSaveFailure);
     }
   } else {
@@ -1839,4 +1839,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) suspendOnFocusLoss();
 });
 
-requestAnimationFrame(gameLoop);
+requestAnimationFrame(now => {
+  gameLoop(now);
+  ArcadeGameShell.finishBoot?.();
+});

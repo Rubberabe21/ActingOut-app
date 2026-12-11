@@ -89,16 +89,36 @@ const ArcadeApi = (() => {
     return user;
   }
 
+  function mergeConcurrentStats(current, received) {
+    const stats = { ...received };
+    for (const [key, value] of Object.entries(current)) {
+      if (Number.isSafeInteger(value)) {
+        stats[key] = Number.isSafeInteger(stats[key]) ? Math.max(value, stats[key]) : value;
+      }
+    }
+    stats.feedbackInvadersStoryCompleted = current.feedbackInvadersStoryCompleted === true ||
+      received.feedbackInvadersStoryCompleted === true;
+    const receivedCampaigns = Array.isArray(received.completedCampaigns) ? received.completedCampaigns : [];
+    const currentCampaigns = Array.isArray(current.completedCampaigns) ? current.completedCampaigns : [];
+    stats.completedCampaigns = [...new Set([...receivedCampaigns, ...currentCampaigns])];
+    return stats;
+  }
+
   function getSession({ refresh = false } = {}) {
     if (authRequest) return authRequest.then(() => user, () => getSession({ refresh }));
     if (user && !refresh && !refreshRequired) return Promise.resolve(user);
     if (!sessionRequest) {
       const version = sessionVersion;
+      const statsAtStart = user?.stats;
       sessionRequest = request('session')
         .then(result => {
           if (version !== sessionVersion) return user;
           refreshRequired = false;
-          return setUser(result.user, { fromSession: true });
+          let nextUser = result.user;
+          if (user?.id === nextUser?.id && user?.stats && user.stats !== statsAtStart && nextUser.stats) {
+            nextUser = { ...nextUser, stats: mergeConcurrentStats(user.stats, nextUser.stats) };
+          }
+          return setUser(nextUser, { fromSession: true });
         })
         .finally(() => { sessionRequest = null; });
     }

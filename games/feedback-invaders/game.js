@@ -86,6 +86,7 @@ btnCloseSettings.onclick = () => {
   getAC();
   if (resumeAfterOptions && state === 'PAUSE') state = 'playing';
   resumeAfterOptions = false;
+  if (restoreModeSelection()) return;
   (state === 'playing' ? canvas : btnOpenSettings).focus?.();
 };
 
@@ -136,44 +137,45 @@ const ASSETS = {
   BOSS_1: new Image(), BOSS_2: new Image(), BOSS_3: new Image(), BOSS_4: new Image(), BOSS_5: new Image()
 };
 
-ASSETS.COFFEE.src = 'assets/caffe.png';
-ASSETS.BOOST.src = 'assets/boost.png';
-ASSETS.SHIELD.src = 'assets/scudo.png';
-ASSETS.LAG.src = 'assets/lag.png';
-ASSETS.JAM.src = 'assets/jam.png';
+ASSETS.COFFEE.src = 'assets/caffe.webp';
+ASSETS.BOOST.src = 'assets/boost.webp';
+ASSETS.SHIELD.src = 'assets/scudo.webp';
+ASSETS.LAG.src = 'assets/lag.webp';
+ASSETS.JAM.src = 'assets/jam.webp';
 
-ASSETS["BRIEF CONFUSO"].src = 'assets/brief.png';
-ASSETS["FEEDBACK EXTRA"].src = 'assets/feedback.png';
-ASSETS["LOGO PIÙ GRANDE"].src = 'assets/logo.png';
-ASSETS["SCADENZA IERI"].src = 'assets/scadenza.png';
-ASSETS["RENDER CRASH"].src = 'assets/render.png';
-ASSETS["FATTURA SCADUTA"].src = 'assets/fattura.png';
-ASSETS["CALL ALLE 18"].src = 'assets/call.png';
-ASSETS["BUDGET ZERO"].src = 'assets/budget.png';
-ASSETS["MICRO-MANAGEMENT"].src = 'assets/micromanagement.png';
+ASSETS["BRIEF CONFUSO"].src = 'assets/brief.webp';
+ASSETS["FEEDBACK EXTRA"].src = 'assets/feedback.webp';
+ASSETS["LOGO PIÙ GRANDE"].src = 'assets/logo.webp';
+ASSETS["SCADENZA IERI"].src = 'assets/scadenza.webp';
+ASSETS["RENDER CRASH"].src = 'assets/render.webp';
+ASSETS["FATTURA SCADUTA"].src = 'assets/fattura.webp';
+ASSETS["CALL ALLE 18"].src = 'assets/call.webp';
+ASSETS["BUDGET ZERO"].src = 'assets/budget.webp';
+ASSETS["MICRO-MANAGEMENT"].src = 'assets/micromanagement.webp';
 
-ASSETS["PROMPT ERRORE"].src = 'assets/prompt.png';
-ASSETS["METEO AVVERSO"].src = 'assets/meteo.png';
-ASSETS["OVERTIME NOTTURNO"].src = 'assets/overnight.png';
-ASSETS["NOTIFICA SLACK"].src = 'assets/notifiche.png';
-ASSETS["FINAL_V2_DEF.PDF"].src = 'assets/pdf.png';
-ASSETS["PREVENTIVO BASSISSIMO"].src = 'assets/preventivo.png';
+ASSETS["PROMPT ERRORE"].src = 'assets/prompt.webp';
+ASSETS["METEO AVVERSO"].src = 'assets/meteo.webp';
+ASSETS["OVERTIME NOTTURNO"].src = 'assets/overnight.webp';
+ASSETS["NOTIFICA SLACK"].src = 'assets/notifiche.webp';
+ASSETS["FINAL_V2_DEF.PDF"].src = 'assets/pdf.webp';
+ASSETS["PREVENTIVO BASSISSIMO"].src = 'assets/preventivo.webp';
 
-ASSETS.BOSS_1.src = 'assets/boss1.png';
-ASSETS.BOSS_2.src = 'assets/boss2.png';
-ASSETS.BOSS_3.src = 'assets/boss3.png';
-ASSETS.BOSS_4.src = 'assets/boss4.png';
-ASSETS.BOSS_5.src = 'assets/boss5.png';
+ASSETS.BOSS_1.src = 'assets/boss1.webp';
+ASSETS.BOSS_2.src = 'assets/boss2.webp';
+ASSETS.BOSS_3.src = 'assets/boss3.webp';
+ASSETS.BOSS_4.src = 'assets/boss4.webp';
+ASSETS.BOSS_5.src = 'assets/boss5.webp';
 
-const imgCover = new Image(); imgCover.src = 'assets/copertina.png';
+const imgCover = document.getElementById('arcade-boot-cover') || new Image();
+if (!imgCover.src) imgCover.src = 'assets/copertina.webp';
 
-const imgTommi = new Image(); imgTommi.src = 'assets/tommi.png';
-const imgGiampa = new Image(); imgGiampa.src = 'assets/giampa.png';
-const imgBretto = new Image(); imgBretto.src = 'assets/bretto.png';
+const imgTommi = new Image(); imgTommi.src = 'assets/tommi.webp';
+const imgGiampa = new Image(); imgGiampa.src = 'assets/giampa.webp';
+const imgBretto = new Image(); imgBretto.src = 'assets/bretto.webp';
 
-const astTommi = new Image(); astTommi.src = 'assets/tommi-ast.png';
-const astGiampa = new Image(); astGiampa.src = 'assets/giampa-ast.png';
-const astBretto = new Image(); astBretto.src = 'assets/bretto-ast.png';
+const astTommi = new Image(); astTommi.src = 'assets/tommi-ast.webp';
+const astGiampa = new Image(); astGiampa.src = 'assets/giampa-ast.webp';
+const astBretto = new Image(); astBretto.src = 'assets/bretto-ast.webp';
 
 function drawCrispText(text, x, y, font, color, align = 'center', strokeColor = '#000000', strokeWidth = 3) {
   ctx.save();
@@ -242,29 +244,45 @@ let accountStats = ArcadeScoreManager.normalizeStats();
 let endlessUnlocked = ArcadeScoreManager.hasPendingStoryCompletion();
 let coverStarting = false;
 let profileReady = false;
+let profileLoaded = false;
+let statsUserId = null;
 let profileCheck;
 let skippedModeMenu = false;
 let gameMode = 'story';
 let hiScore = readHighScore(gameMode);
 let scoreSaveTask = null;
-let scoreEventId = null;
+let scoreRun = null;
 let scoreSaveQueue = Promise.resolve();
 let gameExitTask = null;
 
 async function refreshProfileStats() {
   try {
-    const user = await ArcadeApi.getSession();
-    accountStats = ArcadeScoreManager.normalizeStats(user.stats);
-    endlessUnlocked ||= accountStats.feedbackInvadersStoryCompleted || ArcadeScoreManager.hasPendingStoryCompletion(user.id);
-    hiScore = Math.max(hiScore, readHighScore(gameMode));
-    if (endlessUnlocked && skippedModeMenu && ['STORY', 'RULES', 'POWERUPS_INFO'].includes(state) && !optionsOpen) {
-      openModeMenu();
-    }
+    updateProfileStats(await ArcadeApi.getSession());
   } catch (error) {
     console.warn('Errore durante l’aggiornamento delle statistiche:', error);
   } finally {
     profileReady = true;
   }
+}
+
+function updateProfileStats(user) {
+  if (!user) return;
+  const switchedProfile = statsUserId !== null && statsUserId !== user.id;
+  statsUserId = user.id;
+  profileLoaded = true;
+  accountStats = ArcadeScoreManager.normalizeStats(user.stats);
+  const unlocked = accountStats.feedbackInvadersStoryCompleted || ArcadeScoreManager.hasPendingStoryCompletion(user.id);
+  endlessUnlocked = switchedProfile ? unlocked : endlessUnlocked || unlocked;
+  const best = readHighScore(gameMode);
+  hiScore = switchedProfile ? best : Math.max(hiScore, best);
+  restoreModeSelection();
+}
+
+function restoreModeSelection() {
+  if (!endlessUnlocked || !skippedModeMenu || optionsOpen || gameExitTask ||
+      !['STORY', 'RULES', 'POWERUPS_INFO'].includes(state)) return false;
+  openModeMenu();
+  return true;
 }
 
 function readHighScore(mode) {
@@ -278,10 +296,9 @@ function saveScore(finalScore, { storyCompleted = false } = {}) {
   hiScore = Math.max(hiScore, finalScore);
   const gameKey = MODE_STORAGE[gameMode];
   accountStats[gameKey] = Math.max(accountStats[gameKey], finalScore);
-  scoreEventId ||= ArcadeApi.createEventId();
-  const eventId = scoreEventId;
+  const run = scoreRun;
   const task = scoreSaveQueue.then(() => ArcadeScoreManager.saveGameScore({
-    gameKey, score: finalScore, storyCompleted, eventId
+    gameKey, score: finalScore, storyCompleted, run
   })).catch(error => {
     if (scoreSaveTask === task) scoreSaveTask = null;
     throw error;
@@ -427,7 +444,10 @@ function advanceMenuState() {
   if (state === 'COVER') {
     if (endlessUnlocked || profileReady) {
       if (endlessUnlocked) openModeMenu();
-      else selectMode('story');
+      else {
+        selectMode('story');
+        skippedModeMenu = !profileLoaded;
+      }
     } else if (!coverStarting) {
       coverStarting = true;
       const timeout = setTimeout(finishCoverStart, 2000);
@@ -451,7 +471,7 @@ function finishCoverStart() {
   if (endlessUnlocked) openModeMenu();
   else {
     selectMode('story');
-    skippedModeMenu = !profileReady;
+    skippedModeMenu = !profileLoaded;
   }
 }
 
@@ -1764,7 +1784,7 @@ canvas.addEventListener('pointerdown', event => {
 
 function resetRun() {
   scoreSaveTask = null;
-  scoreEventId = null;
+  scoreRun = null;
   skippedModeMenu = false;
   score = 0; lives = 3; wave = 1; currentTier = 1;
   enemies = []; activeBoss = null; playerBullets = []; enemyBullets = []; drops = [];
@@ -1778,6 +1798,7 @@ function resetRun() {
 
 function startGame() {
   resetRun();
+  scoreRun = ArcadeScoreManager.createScoreRun();
   hiScore = readHighScore(gameMode);
   state = 'playing';
   spawnQueue = buildWave(1);
@@ -1854,7 +1875,7 @@ function draw() {
   for (const b of playerBullets) b.draw();
   for (const e of enemies)       e.draw();
 
-  if (activeBoss) activeBoss.draw();
+  if (activeBoss && !activeBoss.dead) activeBoss.draw();
 
   player.draw();
   drawParticles();
@@ -1887,6 +1908,11 @@ function loop(timestamp) {
   requestAnimationFrame(loop);
 }
 
-requestAnimationFrame(loop);
+requestAnimationFrame(now => {
+  loop(now);
+  ArcadeGameShell.finishBoot?.();
+});
 
+window.addEventListener('arcade:sessionchange', event => updateProfileStats(event.detail.user));
+window.addEventListener('arcade:statschange', () => updateProfileStats(ArcadeApi.getUser()));
 profileCheck = refreshProfileStats();

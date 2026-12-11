@@ -9,23 +9,25 @@
 
 <title>Agency Arcade</title>
 
-<link rel="icon" type="image/png" href="../assets/icon.png">
-<link rel="apple-touch-icon" href="../assets/icon.png">
+<link rel="icon" type="image/png" href="../assets/icon-512.png">
+<link rel="apple-touch-icon" href="../assets/icon-512.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07131d" media="(pointer: coarse), (max-width: 699px)">
-<link rel="manifest" href="../manifest.json?v=20261209c">
+<link rel="manifest" href="../manifest.json?v=20261211i">
 
-<script src="../shared/js/arcade-api.js?v=20261209n"></script>
-<script src="../shared/js/score-manager.js?v=20261209r"></script>
+<script src="../shared/js/arcade-api.js?v=20261210qa"></script>
+<script src="../shared/js/score-manager.js?v=20261210qa"></script>
+<script src="../shared/js/studio-characters.js?v=20261211i"></script>
 
 <!-- Gestione Audio Centralizzata (Web Audio API) -->
-<script src="../shared/js/audio-manager.js"></script>
+<script src="../shared/js/audio-manager.js?v=20261211i"></script>
 <script src="printer-predictions.js"></script>
 
-<link rel="stylesheet" href="hub.css?v=20261210c">
-<link rel="stylesheet" href="hub-flow.css?v=20261210b">
+<link rel="stylesheet" href="hub.css?v=20261211i">
+<link rel="stylesheet" href="hub-flow.css?v=20261211i">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
+<link rel="stylesheet" href="../shared/css/studio-characters.css?v=20261211f">
 </head>
 
 <body>
@@ -36,7 +38,7 @@
 <div id="hub-loader">
   <div class="loader-cabinet">
     <div class="loader-marquee">
-      <img src="../assets/hub/logo.png" width="1536" height="1024" alt="Acting Arcade">
+      <img src="../assets/hub/logo.webp" width="1536" height="1024" alt="Acting Arcade">
     </div>
     <div class="loader-console">
       <div id="studio-progress" role="progressbar" aria-labelledby="studio-load-title" aria-valuemin="0" aria-valuemax="100">
@@ -66,7 +68,7 @@
 <span id="header-score-label" class="hub-header-label">— PTS</span>
 </button>
 </div>
-<img id="studio-logo" src="../assets/hub/logo.png" alt="Acting Arcade" width="1536" height="1024" draggable="false">
+<img id="studio-logo" src="../assets/hub/logo.webp" alt="Acting Arcade" width="1536" height="1024" draggable="false">
 </div>
 
 <div id="intro-story-modal" class="auth-overlay" style="display: none;">
@@ -163,9 +165,9 @@
 
 <!-- LEADERBOARD CLASSIFICA MONDIALE -->
 <div id="leaderboard-modal" class="auth-overlay" style="display: none;">
-<div class="auth-box leaderboard-box">
+<div class="auth-box leaderboard-box" role="dialog" aria-modal="true" aria-labelledby="leaderboard-title">
 <div class="leaderboard-crown">♛</div>
-<h2 class="leaderboard-title">HALL OF PIXELS</h2>
+<h2 class="leaderboard-title" id="leaderboard-title">HALL OF PIXELS</h2>
 <div class="leaderboard-subtitle">CLASSIFICA MONDIALE ACTING ARCADE</div>
 
 <div class="tab-selector">
@@ -250,7 +252,7 @@ CHIUDI CLASSIFICA
 
 <script>
 const AVATAR_LIST = Array.from({ length: 102 }, (_, i) => `assets/avatars/testa${i + 1}.png`);
-const resolveAppAsset = path => path?.startsWith('assets/') ? `../${path}` : path;
+const avatarImageUrl = path => `../${path.replace(/\.png$/, '.webp')}`;
 const PROFILE_ROLES = [
 "", "Membro dello studio", "Un collega", "Un amico", "Un cliente", "Un conoscente",
 "Uno che è entrato seguendo qualcuno e adesso non sa più come uscire", "Un amico di un amico",
@@ -302,12 +304,6 @@ const studioProgress = document.getElementById('studio-progress');
 const loaderBar = document.getElementById('loader-bar-fill');
 const recoveryPanel = document.getElementById('studio-recovery');
 const retryStudioButton = document.getElementById('retry-studio');
-const STUDIO_NAMES = {
-  'tommi.png': 'Tommaso', 'giampa.png': 'Giampaolo', 'bretto.png': 'Paolo',
-  'dave.png': 'Davide', 'tobi.png': 'Tobias', 'rabe.png': 'Luca',
-  'giulia.png': 'Giulia', 'laura.png': 'Laura', 'guido.png': 'Guido',
-  'iris.png': 'Iris', 'tosatto.png': 'Cristina', 'rache.png': 'Rachele'
-};
 let requestedCharacter = new URLSearchParams(location.hash.slice(1)).get('personaggio');
 let game;
 let studioState = 'loading';
@@ -322,7 +318,7 @@ function preferredStudioCharacter(user = window.ArcadeApi?.getUser()) {
 }
 
 function isStudioCharacter(value) {
-  return Object.hasOwn(STUDIO_NAMES, value);
+  return Boolean(StudioCharacters.get(value));
 }
 
 function clearRequestedCharacter() {
@@ -357,6 +353,9 @@ const storyNext = document.getElementById('story-next-btn');
 const storyClose = document.getElementById('story-close-btn');
 const profileModal = document.getElementById('profile-modal');
 const profileClose = document.getElementById('profile-close-btn');
+const leaderboardModal = document.getElementById('leaderboard-modal');
+const leaderboardClose = document.getElementById('lb-close-btn');
+let leaderboardOpener;
 const hubControls = document.getElementById('top-header-bar');
 
 if (window.visualViewport) {
@@ -372,7 +371,7 @@ if (window.visualViewport) {
   updateStudioViewport();
 }
 
-document.body.append(quickGames, introModal, profileModal, document.getElementById('leaderboard-modal'));
+document.body.append(quickGames, introModal, profileModal, leaderboardModal);
 
 const studioThemeMeta = document.querySelector('meta[name="theme-color"]');
 const studioStatusBand = document.querySelector('.studio-status-band');
@@ -766,37 +765,29 @@ this.load.on('loaderror', file => {
   if (file.type !== 'video') failStudio(attempt, new Error(`Risorsa Studio mancante: ${file.key}`));
 });
 
-this.load.image('background', '../assets/hub/background.png');
-this.load.spritesheet('advice_printer', '../assets/hub/stampante.png', { frameWidth: 256, frameHeight: 256 });
+this.load.image('background', '../assets/hub/background.webp');
+this.load.spritesheet('advice_printer', '../assets/hub/stampante.webp', { frameWidth: 256, frameHeight: 256 });
 
 if (navigator.onLine !== false) {
-this.load.video('npc_video', '../assets/hub/personaggio.mp4', 'loadeddata', false, true);
-this.load.video('gabri_video', '../assets/hub/gabri.mp4', 'loadeddata', false, true);
-this.load.video('raffa_video', '../assets/hub/raffa.mp4', 'loadeddata', false, true);
-this.load.video('pierri_video', '../assets/hub/pierri.mp4', 'loadeddata', false, true);
-this.load.video('morena_video', '../assets/hub/morena.mp4', 'loadeddata', false, true);
+this.load.video('npc_video', '../assets/hub/personaggio-optimized.mp4', 'loadeddata', false, true);
+this.load.video('gabri_video', '../assets/hub/gabri-optimized.mp4', 'loadeddata', false, true);
+this.load.video('raffa_video', '../assets/hub/raffa-optimized.mp4', 'loadeddata', false, true);
+this.load.video('pierri_video', '../assets/hub/pierri-optimized.mp4', 'loadeddata', false, true);
+this.load.video('morena_video', '../assets/hub/morena-optimized.mp4', 'loadeddata', false, true);
 this.load.video('scintu_video', '../assets/hub/scintu.mp4', 'loadeddata', false, true);
-this.load.video('vigliani_video', '../assets/hub/vigliani.mp4', 'loadeddata', false, true);
+this.load.video('vigliani_video', '../assets/hub/vigliani-optimized.mp4', 'loadeddata', false, true);
 }
 
 this.selectedSkin = selectedSkin;
-const squarePlayerScales = {
-  'iris.png': 0.315,
-  'rabe.png': 0.38556,
-  'laura.png': 0.357,
-  'guido.png': 0.370734,
-  // Mantiene l'altezza visiva dei personaggi con i nuovi fotogrammi quadrati.
-  'bretto.png': 0.37,
-  'tobi.png': 0.325
-};
-const squarePlayerScale = squarePlayerScales[selectedSkin];
-this.playerName = STUDIO_NAMES[selectedSkin];
+const character = StudioCharacters.get(selectedSkin);
+this.playerName = character.name;
 studioPrefs.set('arcade_hub_character_name', this.playerName);
 
-this.playerSpriteScale = squarePlayerScale ?? 0.18;
-this.load.spritesheet('player', '../assets/hub/player/' + selectedSkin, squarePlayerScale !== undefined
-  ? { frameWidth: 512, frameHeight: 512 }
-  : { frameWidth: 755, frameHeight: 1120 });
+this.playerSpriteScale = StudioCharacters.walkScale(character);
+const frameSize = StudioCharacters.frameSize;
+this.load.spritesheet('player', StudioCharacters.assetUrl(character, 'walk'), {
+  frameWidth: frameSize, frameHeight: frameSize, endFrame: 4
+});
 
 let g = this.make.graphics({ x: 0, y: 0, add: false });
 g.fillStyle(0xffffff, 0);
@@ -836,7 +827,8 @@ this.add.image(-worldWidth, 0, 'background').setOrigin(0, 0).setScale(bgScale).s
 this.add.image(worldWidth, 0, 'background').setOrigin(0, 0).setScale(bgScale).setDepth(0);
 this.physics.world.setBounds(0, 0, worldWidth, vHeight);
 
-const floorY = 589;
+const playerY = 589;
+const floorY = 581;
 const gabriY = 581;
 const npcY = 587;
 const cabY = 566;
@@ -902,9 +894,9 @@ if (!isFirstHubTime && !isNaN(savedX) && savedX > 0) {
   studioPrefs.set('arcade_player_x', '278');
 }
 
-const playerYOffset = { 'iris.png': -4, 'guido.png': -4, 'tobi.png': -3 }[this.selectedSkin] ?? 0;
-this.player = this.physics.add.sprite(startX, floorY + playerYOffset, 'player');
-this.player.setOrigin(0.5, 1).setScale(this.playerSpriteScale).setDepth(20).setCollideWorldBounds(false);
+this.player = this.physics.add.sprite(startX, playerY, 'player').setScale(this.playerSpriteScale);
+const footOrigin = StudioCharacters.footOrigin + (playerY - floorY) / this.player.displayHeight;
+this.player.setOrigin(0.5, footOrigin).setDepth(20).setCollideWorldBounds(false);
 this.player.play('idle');
 
 this.cabinets = [
@@ -970,7 +962,8 @@ this.time.delayedCall(600, () => {
   studioState = 'ready';
   studioPrefs.set('arcade_hub_character', this.selectedSkin);
   studioLoader.hidden = true;
-  studioWrapper.inert = !studioMenu.hidden || !studioScores.hidden || profileModal.style.display === 'flex';
+  studioWrapper.inert = !studioMenu.hidden || !studioScores.hidden ||
+    profileModal.style.display === 'flex' || leaderboardModal.style.display === 'flex';
 
   // SE È IL PRIMO INGRESSO, APRE SUBITO LA MODALE RACCONTO A TUTTO SCHERMO
   if (isFirstHubTime && !returningFromGame) {
@@ -1231,12 +1224,19 @@ try {
 showAdviceSheet(prediction) {
 this.isAdviceOpen = true;
 
-this.adviceOverlay = this.add.container(180, 330).setScrollFactor(0).setDepth(400);
+this.adviceOverlay = this.add.container(this.scale.width / 2, 330).setScrollFactor(0).setDepth(400);
+const adviceOverlay = this.adviceOverlay;
 studioWrapper.setAttribute('data-advice-open', '');
+const shade = this.add.rectangle(0, 0, this.scale.width, 740, 0x030108, 0.82);
+const layoutAdvice = gameSize => {
+  adviceOverlay.setX(gameSize.width / 2);
+  shade.setDisplaySize(gameSize.width, shade.height);
+};
+this.scale.on(Phaser.Scale.Events.RESIZE, layoutAdvice);
 this.adviceOverlay.once(Phaser.GameObjects.Events.DESTROY, () => {
+  this.scale.off(Phaser.Scale.Events.RESIZE, layoutAdvice);
   studioWrapper.removeAttribute('data-advice-open');
 });
-const shade = this.add.rectangle(0, 0, 360, 740, 0x030108, 0.82);
 const paperShadow = this.add.rectangle(4, 5, 306, 386, 0x000000, 0.45);
 const paper = this.add.rectangle(0, 0, 306, 386, 0xfff9df, 1).setStrokeStyle(4, 0xff0055, 1);
 const perforation = this.add.text(0, -170, '- - - - - - - - - - - - - -', {
@@ -1335,12 +1335,17 @@ setupTouchControls(width, height) {
   const deckHeight = 88;
   const buttonY = deckTop + deckHeight / 2;
   const deck = this.add.graphics().setScrollFactor(0).setDepth(100);
-  deck.fillStyle(0x000e19, 0.55);
-  deck.fillRoundedRect(12, deckTop + 4, width - 24, deckHeight, 16);
-  deck.fillStyle(0x081c2c, 0.94);
-  deck.fillRoundedRect(12, deckTop, width - 24, deckHeight, 16);
-  deck.lineStyle(1, 0x496475, 1);
-  deck.strokeRoundedRect(12, deckTop, width - 24, deckHeight, 16);
+  let deckWidth;
+  const drawDeck = sceneWidth => {
+    deckWidth = sceneWidth;
+    deck.clear();
+    deck.fillStyle(0x000e19, 0.55);
+    deck.fillRoundedRect(12, deckTop + 4, sceneWidth - 24, deckHeight, 16);
+    deck.fillStyle(0x081c2c, 0.94);
+    deck.fillRoundedRect(12, deckTop, sceneWidth - 24, deckHeight, 16);
+    deck.lineStyle(1, 0x496475, 1);
+    deck.strokeRoundedRect(12, deckTop, sceneWidth - 24, deckHeight, 16);
+  };
 
   const createDirectionButton = (x, direction, onPress) => {
     const key = this.add.container(x, buttonY).setScrollFactor(0).setDepth(102);
@@ -1416,9 +1421,11 @@ setupTouchControls(width, height) {
   const wrapper = document.getElementById('game-wrapper');
   const surface = document.getElementById('game-container');
   const controls = [left, right, action];
+  const portraitTouch = matchMedia('(pointer: coarse) and (orientation: portrait)');
+  const isWebKitBrowser = navigator.standalone !== true && CSS.supports('-webkit-touch-callout', 'none');
   const layoutControls = () => {
     const frame = wrapper.getBoundingClientRect();
-    if (!frame.height) return;
+    if (!frame.width || !frame.height) return;
 
     const safeBottom = parseFloat(getComputedStyle(wrapper).getPropertyValue('--studio-safe-bottom')) || 0;
     const centerAtHeight = pixels => Math.floor(Math.min(
@@ -1441,9 +1448,18 @@ setupTouchControls(width, height) {
     }
 
     const surfaceHeight = sceneHeight < frame.height ? `${sceneHeight}px` : '';
-    if (surface.style.height !== surfaceHeight) {
-      surface.style.height = surfaceHeight;
-      this.scale.updateBounds();
+    const surfaceResized = surface.style.height !== surfaceHeight;
+    if (surfaceResized) surface.style.height = surfaceHeight;
+
+    // Keep the Studio's vertical world coordinates and widen the camera view to fit Safari's live viewport.
+    const preserveAspect = isWebKitBrowser && portraitTouch.matches;
+    const sceneWidth = preserveAspect ? Math.round(frame.width * height / sceneHeight) : width;
+    if (sceneWidth !== this.scale.width) this.scale.setGameSize(sceneWidth, height);
+    else if (preserveAspect) this.scale.refresh();
+    else if (surfaceResized) this.scale.updateBounds();
+    if (deckWidth !== sceneWidth) {
+      drawDeck(sceneWidth);
+      action.setX(sceneWidth - 61);
     }
     const y = centerAtHeight(sceneHeight);
     deck.setY(y - buttonY);
@@ -1551,11 +1567,15 @@ this.closeDialogue();
 return;
 }
 
-if (this.isDialogueOpen || this.isAdviceOpen || this.isPrinterBusy || !quickGames.hidden ||
-    document.getElementById('intro-story-modal').style.display === 'flex' ||
+const htmlDialogOpen = !quickGames.hidden || introModal.style.display === 'flex' ||
     profileModal.style.display === 'flex' ||
-    document.getElementById('leaderboard-modal').style.display === 'flex' ||
-    document.querySelector('.flow-overlay:not([hidden])')) {
+    leaderboardModal.style.display === 'flex' ||
+    document.querySelector('.flow-overlay:not([hidden])');
+const canvasDialogOpen = this.isDialogueOpen || this.isAdviceOpen;
+const interactKey = Phaser.Input.Keyboard.JustDown(this.keyEnter) &&
+    !this.keyEnter.originalEvent?.target?.closest?.('button, a[href], input, select, textarea');
+if (canvasDialogOpen || this.isPrinterBusy || htmlDialogOpen) {
+if (interactKey && canvasDialogOpen && !htmlDialogOpen) this.interact();
 this.player.setVelocityX(0);
 this.player.play('idle', true);
 this.infoBox.setVisible(false);
@@ -1594,10 +1614,7 @@ if (this.player.x >= 1070) {
 document.querySelector('.game-pointer')?.remove();
 }
 
-if (Phaser.Input.Keyboard.JustDown(this.keyEnter) &&
-    !this.keyEnter.originalEvent?.target?.closest?.('button, a[href], input, select, textarea')) {
-this.interact();
-}
+if (interactKey) this.interact();
 
 let activeCabinet = null;
 
@@ -1797,7 +1814,7 @@ activityTag.hidden = !user.activity;
 const avatarBox = document.getElementById('profile-avatar-box');
 if (AVATAR_LIST.includes(user.avatar)) {
   const avatar = document.createElement('img');
-  avatar.src = resolveAppAsset(user.avatar);
+  avatar.src = avatarImageUrl(user.avatar);
   avatar.alt = '';
   avatarBox.replaceChildren(avatar);
 } else {
@@ -1838,7 +1855,7 @@ AVATAR_LIST.forEach((src, index) => {
   button.setAttribute('aria-label', `Avatar ${index + 1}`);
   button.setAttribute('aria-pressed', String(src === selectedAvatarForEdit));
   const img = document.createElement('img');
-  img.src = resolveAppAsset(src);
+  img.src = avatarImageUrl(src);
   img.alt = '';
   img.loading = 'lazy';
   img.onerror = () => { button.hidden = true; };
@@ -1914,8 +1931,11 @@ saveBtn.textContent = 'Salva modifiche';
 });
 
 function openLeaderboardModal(gameKey) {
-document.getElementById('leaderboard-modal').style.display = 'flex';
-switchLBTab(gameKey || currentLBGameKey);
+  leaderboardOpener = studioWrapper.contains(document.activeElement) ? document.activeElement : menuButton;
+  leaderboardModal.style.display = 'flex';
+  studioWrapper.inert = true;
+  leaderboardClose.focus({ preventScroll: true });
+  switchLBTab(gameKey || currentLBGameKey);
 }
 
 function hasEndlessRecordBoard(user, stats) {
@@ -2002,10 +2022,15 @@ profileModal.addEventListener('click', event => {
   if (event.target === profileModal) closeProfileModal();
 });
 
-document.getElementById('lb-close-btn').addEventListener('click', () => {
-leaderboardRequest?.abort();
-document.getElementById('leaderboard-modal').style.display = 'none';
-});
+function closeLeaderboardModal() {
+  leaderboardRequest?.abort();
+  leaderboardModal.style.display = 'none';
+  studioWrapper.inert = studioState !== 'ready';
+  if (!studioWrapper.inert) leaderboardOpener?.focus({ preventScroll: true });
+}
+
+leaderboardClose.addEventListener('click', closeLeaderboardModal);
+bindDialogKeys(leaderboardModal, closeLeaderboardModal);
 
 document.getElementById('profile-logout-btn').addEventListener('click', async event => {
 const button = event.currentTarget;
@@ -2028,6 +2053,6 @@ try {
 void startStudio();
 </script>
 
-<script src="hub-flow.js?v=20261210"></script>
+<script src="hub-flow.js?v=20261211i"></script>
 </body>
 </html>

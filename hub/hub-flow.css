@@ -604,22 +604,26 @@
 }
 
 #quick-games-modal [data-arcade-url*='/feedback-invaders/'] {
-  --cover: url('../games/feedback-invaders/assets/copertina.png');
+  --cover: url('../games/feedback-invaders/assets/copertina.webp');
   --cover-y: 64%;
 }
 
 #quick-games-modal [data-arcade-url*='/file-bomber/'] {
-  --cover: url('../games/file-bomber/assets/copertina.png');
+  --cover: url('../games/file-bomber/assets/copertina.webp');
   --cover-y: 60%;
 }
 
 #quick-games-modal [data-arcade-url*='/pixel-punch/'] {
-  --cover: url('../games/pixel-punch/assets/copertina.png');
-  --cover-y: 63%;
+  --cover: url('../games/pixel-punch/assets/copertina.webp');
+}
+
+#quick-games-modal [data-arcade-url*='/pixel-punch/']::before {
+  background-position: center;
+  background-size: contain;
 }
 
 #quick-games-modal [data-arcade-url*='/deadline-drive/'] {
-  --cover: url('../games/deadline-drive/assets/copertina.png');
+  --cover: url('../games/deadline-drive/assets/copertina.webp');
   --cover-y: 41%;
 }
 
@@ -738,35 +742,7 @@
 
 .flow-char-preview {
   width: min(100%, 168px);
-  aspect-ratio: 755 / 1120;
   margin: auto;
-  overflow: hidden;
-}
-
-.flow-char-preview img {
-  display: block;
-  width: 500%;
-  max-width: none;
-  height: 100%;
-  object-position: left top;
-}
-
-.flow-char-preview.square-frame {
-  position: relative;
-  aspect-ratio: 1 / 1.17;
-}
-
-.flow-char-preview img.pose-animated {
-  position: absolute;
-  top: 0;
-  left: -8.5%;
-  width: 585%;
-  height: auto;
-  animation: flowPoseFreeze .9s steps(4, end) forwards;
-}
-
-@keyframes flowPoseFreeze {
-  to { left: -476.5%; }
 }
 
 .flow-char-row article h2 {
@@ -1324,9 +1300,6 @@
     animation: none;
   }
 
-  .flow-char-preview img.pose-animated {
-    animation-duration: 0.001s;
-  }
 }
 
 @media (pointer: coarse), (max-width: 699px), (display-mode: standalone) {

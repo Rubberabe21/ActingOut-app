@@ -1,11 +1,13 @@
 const AudioManager = (function () {
   const appRoot = new URL('../../', document.currentScript.src);
+  const bootCover = document.getElementById('arcade-boot-cover');
+  // Durate campionate dagli MP3 originali, prima del padding AAC.
   const audioMap = {
-    hub: 'music_hub.mp3',
-    'deadline-drive': 'music_deadline_drive.mp3',
-    'file-bomber': 'music_file_bomber.mp3',
-    'feedback-invaders': 'music_invaders.mp3',
-    'pixel-punch': 'music_punch.mp3'
+    hub: { file: 'music_hub', duration: 173.962676 },
+    'deadline-drive': { file: 'music_deadline_drive', duration: 118.944 },
+    'file-bomber': { file: 'music_file_bomber', duration: 126.864 },
+    'feedback-invaders': { file: 'music_invaders', duration: 115.416 },
+    'pixel-punch': { file: 'music_punch', duration: 157.68 }
   };
 
   const VOLUMES = { bgm: 0.35, sfx: 0.85 };
@@ -15,6 +17,8 @@ const AudioManager = (function () {
   let sfxGainNode = null;
   let bgmSourceNode = null;
   let bgmBuffer = null;
+  let bgmLoopEnd = 0;
+  let bgmLoading = null;
   let isUnlocked = false;
   const sfxBuffers = {};
 
@@ -85,26 +89,38 @@ const AudioManager = (function () {
     }, { capture: true, passive: true });
   });
 
+  async function decodeMusic(file) {
+    const response = await fetch(new URL(`assets/audio/${file}`, appRoot));
+    if (!response.ok) throw new Error(`HTTP ${response.status} for ${file}`);
+    const data = await response.arrayBuffer();
+    return getContext()?.decodeAudioData(data);
+  }
+
   async function loadBGM() {
     const pathParts = window.location.pathname.split('/').filter(Boolean);
     const section = Object.keys(audioMap).find(key => pathParts.includes(key)) || 'hub';
-    const bgmFile = audioMap[section];
-
-    if (!bgmFile) return;
+    const { file, duration } = audioMap[section];
 
     try {
-      const res = await fetch(new URL(`assets/audio/${bgmFile}`, appRoot));
-      const data = await res.arrayBuffer();
-      const ctx = getContext();
-      bgmBuffer = await ctx.decodeAudioData(data);
+      const supportsAac = document.createElement('audio').canPlayType('audio/mp4; codecs="mp4a.40.2"');
+      if (supportsAac) {
+        bgmBuffer = await decodeMusic(`${file}.m4a`).catch(() => null);
+        if (bgmBuffer) bgmLoopEnd = Math.min(duration, bgmBuffer.duration);
+      }
+      if (!bgmBuffer) bgmBuffer = await decodeMusic(`${file}.mp3`);
 
       // Tenta di avviare immediatamente non appena finisce il download
-      if ((isUnlocked || ctx.state === 'running') && !musicMuted) {
+      if (bgmBuffer && (isUnlocked || audioCtx.state === 'running') && !musicMuted) {
         playBGM();
       }
     } catch (e) {
       console.warn("Errore caricamento BGM:", e);
     }
+  }
+
+  function prepareMusic() {
+    if (musicMuted || bgmBuffer || bgmLoading) return;
+    bgmLoading = loadBGM().finally(() => { bgmLoading = null; });
   }
 
   function playBGM() {
@@ -118,6 +134,7 @@ const AudioManager = (function () {
       bgmSourceNode = ctx.createBufferSource();
       bgmSourceNode.buffer = bgmBuffer;
       bgmSourceNode.loop = true;
+      bgmSourceNode.loopEnd = bgmLoopEnd;
       bgmSourceNode.connect(bgmGainNode);
 
       // FORZA il resume prima di fare start
@@ -159,8 +176,13 @@ const AudioManager = (function () {
     } catch (e) {}
   }
 
-  // Caricamento immediato al caricamento del DOM
-  window.addEventListener('DOMContentLoaded', loadBGM);
+  window.addEventListener('DOMContentLoaded', () => {
+    if (bootCover && !bootCover.complete) {
+      // Give the game's first image the network connection before loading the soundtrack.
+      bootCover.addEventListener('load', prepareMusic, { once: true });
+      bootCover.addEventListener('error', prepareMusic, { once: true });
+    } else prepareMusic();
+  });
 
   const stopAll = () => {
     stopBGM();
@@ -190,7 +212,10 @@ const AudioManager = (function () {
       if (bgmGainNode && audioCtx) {
         bgmGainNode.gain.setValueAtTime(musicMuted ? 0 : VOLUMES.bgm, audioCtx.currentTime);
       }
-      if (!musicMuted && !bgmSourceNode && bgmBuffer) playBGM();
+      if (!musicMuted && !bgmSourceNode) {
+        if (bgmBuffer) playBGM();
+        else prepareMusic();
+      }
       if (musicMuted && bgmSourceNode) stopBGM();
       return musicMuted;
     },

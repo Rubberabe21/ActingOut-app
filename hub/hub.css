@@ -713,6 +713,10 @@ opacity: 0.5;
       height: max(0px, calc(12px - var(--studio-safe-top)));
       background-color: var(--studio-menu-edge);
     }
+
+    :root:not([data-ios-web-app]) .crt-overlay {
+      opacity: 0.18;
+    }
   }
 }
 
@@ -731,7 +735,7 @@ opacity: 0.5;
 @media (display-mode: standalone) and (orientation: portrait) {
   html.arcade-artwork {
     /* Continue the original wall and scanlines to the edge of the web view. */
-    background-image: linear-gradient(transparent 50%, rgb(0 0 0 / 6%) 50%), url("../assets/hub/background.png");
+    background-image: linear-gradient(transparent 50%, rgb(0 0 0 / 6%) 50%), url("../assets/hub/background.webp");
     background-position: center top;
     background-repeat: repeat, repeat-x;
     background-size: 100% 4px, auto var(--studio-height);
@@ -740,6 +744,6 @@ opacity: 0.5;
   html.arcade-artwork[data-studio-panel] { background-image: none; }
 
   #game-wrapper {
-    background: var(--studio-floor) url("../assets/hub/background.png") center bottom / auto 100% repeat-x;
+    background: var(--studio-floor) url("../assets/hub/background.webp") center bottom / auto 100% repeat-x;
   }
 }
