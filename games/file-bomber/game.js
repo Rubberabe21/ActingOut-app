@@ -161,12 +161,13 @@ for (let i = 1; i <= 5; i++) {
   const imgB = new Image(); imgB.src = `assets/boss${i}.webp`; ASSETS.BOSSI[i] = imgB;
 }
 
-function drawCrispText(text, x, y, font, color, align = 'center', strokeColor = '#000000', strokeWidth = 3) {
+function drawCrispText(text, x, y, font, color, align = 'center', strokeColor = '#000000', strokeWidth = 3, maxWidth) {
   ctx.save();
   ctx.font = font; ctx.textAlign = align; ctx.textBaseline = 'middle';
-  let rx = Math.round(x), ry = Math.round(y);
-  if (strokeColor) { ctx.strokeStyle = strokeColor; ctx.lineWidth = strokeWidth; ctx.strokeText(text, rx, ry); }
-  ctx.fillStyle = color; ctx.fillText(text, rx, ry);
+  const args = [text, Math.round(x), Math.round(y)];
+  if (maxWidth !== undefined) args.push(maxWidth);
+  if (strokeColor) { ctx.strokeStyle = strokeColor; ctx.lineWidth = strokeWidth; ctx.strokeText(...args); }
+  ctx.fillStyle = color; ctx.fillText(...args);
   ctx.restore();
 }
 
@@ -188,11 +189,11 @@ function drawWrappedText(text, x, centerY, maxWidth, lineHeight, font, color, al
   ctx.restore();
 
   const top = centerY - (lines.length - 1) * lineHeight / 2;
-  lines.forEach((value, index) => drawCrispText(value, x, top + index * lineHeight, font, color, align, null));
+  lines.forEach((value, index) => drawMenuText(value, x, top + index * lineHeight, font, color, align, maxWidth));
 }
 
-function drawMenuText(text, x, y, font, color = menuColors.paper, align = 'center') {
-  drawCrispText(text, x, y, font, color, align, null);
+function drawMenuText(text, x, y, font, color = menuColors.paper, align = 'center', maxWidth) {
+  drawCrispText(text, x, y, font, color, align, null, 0, maxWidth);
 }
 
 function drawMenuPanel(x, y, width, height, fill = menuColors.sheet, edge = menuColors.edge) {
@@ -823,10 +824,21 @@ joyZone.addEventListener('pointerup', resetJoy);
 joyZone.addEventListener('pointercancel', resetJoy);
 joyZone.addEventListener('lostpointercapture', resetJoy);
 
-document.getElementById('btnBomb')?.addEventListener('click', () => {
+const bombButton = document.getElementById('btnBomb');
+bombButton.addEventListener('pointerdown', event => {
+  if (state !== 'playing' || event.button !== 0) return;
+  event.preventDefault();
   getAC();
-  if (['COVER', 'MODE_SELECT', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'ERA_INTRO'].includes(state)) advanceMenuState();
-  else if (state === 'playing') placeBomb();
+  placeBomb();
+});
+
+bombButton.addEventListener('click', event => {
+  if (['COVER', 'MODE_SELECT', 'STORY', 'RULES', 'POWERUPS_INFO', 'CHAR_SELECT', 'ERA_INTRO'].includes(state)) {
+    advanceMenuState();
+  } else if (state === 'playing' && event.detail === 0) {
+    getAC();
+    placeBomb();
+  }
 });
 
 function selectBoss(bossKey) {
@@ -1323,16 +1335,21 @@ function drawHeart(c, x, y, size) {
 }
 
 function drawHUD() {
+  const leftDivider = 113, rightDivider = CANVAS_W - 116;
+  const leftX = 9, rightX = CANVAS_W - 9, columnPadding = 7;
+  const leftWidth = leftDivider - leftX - columnPadding;
+  const rightWidth = rightX - rightDivider - columnPadding;
   ctx.fillStyle = menuColors.sheet; ctx.fillRect(0, 0, CANVAS_W, HUD_HEIGHT);
   ctx.fillStyle = menuColors.edge; ctx.fillRect(0, HUD_HEIGHT - 1, CANVAS_W, 1);
-  ctx.fillRect(113, 9, 1, 26); ctx.fillRect(CANVAS_W - 116, 9, 1, 26);
-  drawMenuText(currentBoss.name, 9, 12, headingFont(14), menuColors.cyan, 'left');
-  drawMenuText(`PTS: ${score}`, 9, 30, countFont(11), menuColors.paper, 'left');
-  drawMenuText(`STAGE ${level}/50`, CANVAS_W / 2, 22, headingFont(19), menuColors.gold);
-  drawMenuText(`REC: ${hiScore}`, CANVAS_W - 9, 12, countFont(10), menuColors.muted, 'right');
+  ctx.fillRect(leftDivider, 9, 1, 26); ctx.fillRect(rightDivider, 9, 1, 26);
+  drawMenuText(currentBoss.name, leftX, 12, headingFont(14), menuColors.cyan, 'left', leftWidth);
+  drawMenuText(`PTS: ${score}`, leftX, 30, countFont(11), menuColors.paper, 'left', leftWidth);
+  drawMenuText(`STAGE ${level}/50`, CANVAS_W / 2, 22, headingFont(19), menuColors.gold, 'center',
+    2 * (Math.min(CANVAS_W / 2 - leftDivider, rightDivider - CANVAS_W / 2) - columnPadding));
+  drawMenuText(`REC: ${hiScore}`, rightX, 12, countFont(10), menuColors.muted, 'right', rightWidth);
   const visibleLives = Math.min(4, Math.max(lives, 0));
   if (lives > 4) {
-    drawMenuText(`VITE: ×${lives}`, CANVAS_W - 24, 31, countFont(11), menuColors.paper, 'right');
+    drawMenuText(`VITE: ×${lives}`, CANVAS_W - 24, 31, countFont(11), menuColors.paper, 'right', rightWidth - 15);
     drawHeart(ctx, CANVAS_W - 12, 24, 10);
   } else {
     drawMenuText('VITE:', CANVAS_W - 10 - visibleLives * 13, 31, countFont(10), menuColors.paper, 'right');
@@ -1348,7 +1365,8 @@ function drawMenuButton(x, y, width, height, label, selected, color) {
   ctx.fillStyle = menuColors.shadow;
   ctx.fillRect(x + 1, y + 3, width - 2, height);
   drawMenuPanel(x, y, width, height, selected ? color : menuColors.key, selected ? color : menuColors.edge);
-  drawMenuText(label, x + width / 2, y + height / 2, headingFont(19), selected ? menuColors.ground : menuColors.paper);
+  drawMenuText(label, x + width / 2, y + height / 2, headingFont(19),
+    selected ? menuColors.ground : menuColors.paper, 'center', width - 18);
 }
 
 function drawModeSelect() {
@@ -1358,7 +1376,7 @@ function drawModeSelect() {
   const selected = selectedModeOption(options);
   const { top, height, gap } = STORY_MENU_BUTTON;
   options.forEach((opt, idx) => drawMenuButton(42, top + idx * (height + gap), CANVAS_W - 84, height, opt.label, opt === selected, menuColors.gold));
-  if (storyMenuMessage) drawMenuText(storyMenuMessage, CANVAS_W / 2, 346, labelFont(11), menuColors.coral);
+  if (storyMenuMessage) drawMenuText(storyMenuMessage, CANVAS_W / 2, 346, labelFont(11), menuColors.coral, 'center', CANVAS_W - 40);
   drawMenuText('FRECCE E INVIO · O TOCCA', CANVAS_W / 2, 370, labelFont(12), menuColors.muted);
 }
 
@@ -1411,8 +1429,8 @@ function drawScreens() {
       drawMenuPanel(12, y, W - 24, 72);
       ctx.fillStyle = color; ctx.fillRect(12, y + 8, 3, 56);
       drawVisual(70, y + 36);
-      drawMenuText(title, 126, y + 27, headingFont(20), color, 'left');
-      drawMenuText(action, 126, y + 50, labelFont(13), menuColors.paper, 'left');
+      drawMenuText(title, 126, y + 27, headingFont(20), color, 'left', W - 150);
+      drawMenuText(action, 126, y + 50, labelFont(13), menuColors.paper, 'left', W - 150);
       ctx.restore();
     };
 
@@ -1490,8 +1508,8 @@ function drawScreens() {
       ctx.fillStyle = item.col; ctx.fillRect(14, y + 9, 3, 36);
       if (ASSETS[item.key]?.complete && ASSETS[item.key].naturalWidth !== 0) ctx.drawImage(ASSETS[item.key], 24, y + 13, 28, 28);
       else drawMenuText(item.emoji, 38, y + 27, '20px sans-serif');
-      drawMenuText(item.title, 62, y + 18, headingFont(17), menuColors.cyan, 'left');
-      drawMenuText(item.desc, 62, y + 38, labelFont(13), menuColors.paper, 'left');
+      drawMenuText(item.title, 62, y + 18, headingFont(17), menuColors.cyan, 'left', W - 86);
+      drawMenuText(item.desc, 62, y + 38, labelFont(13), menuColors.paper, 'left', W - 86);
     });
     drawMenuButton((W - 192) / 2, H - 58, 192, 44, 'CONTINUA ►', true, menuColors.gold);
     return;
@@ -1566,8 +1584,8 @@ function drawScreens() {
     drawMenuPanel(24, top, W - 48, 153);
     drawMenuText(won ? 'VITTORIA!' : 'GAME OVER', W / 2, top + 37, headingFont(39), won ? menuColors.gold : menuColors.coral);
     if (won) drawMenuText('50 LIVELLI COMPLETATI', W / 2, top + 69, labelFont(14), menuColors.cyan);
-    drawMenuText(`SCORE: ${score}`, W / 2, top + 96, countFont(19), menuColors.paper);
-    drawMenuText(`RECORD: ${hiScore}`, W / 2, top + 123, countFont(14), menuColors.gold);
+    drawMenuText(`SCORE: ${score}`, W / 2, top + 96, countFont(19), menuColors.paper, 'center', W - 76);
+    drawMenuText(`RECORD: ${hiScore}`, W / 2, top + 123, countFont(14), menuColors.gold, 'center', W - 76);
   }
 }
 

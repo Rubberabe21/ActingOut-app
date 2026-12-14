@@ -5,6 +5,119 @@ const landingRelease = new URL(document.currentScript.src).searchParams.get('v')
 let pos = 0;
 let promptEvent;
 
+const landingLogo = $('landing-logo');
+const logoIntro = $('logo-intro');
+const logoFrame = $('logo-frame');
+const logoVideo = logoFrame && logoIntro instanceof HTMLVideoElement ? logoIntro : null;
+const logoPlayButton = $('logo-play');
+const videoFrameCallbacks = Boolean(logoVideo?.requestVideoFrameCallback && logoVideo?.cancelVideoFrameCallback);
+let logoPageShown = false;
+let logoPlayed = false;
+let logoPlaybackRequest;
+let logoPlaybackAttempt = 0;
+let logoFrameRequest = 0;
+let previousLogoFrame = -1;
+let compositeLogoFrame;
+
+function clearLandingLogoFrame() {
+  if (videoFrameCallbacks) logoVideo.cancelVideoFrameCallback(logoFrameRequest);
+  else cancelAnimationFrame(logoFrameRequest);
+  logoFrameRequest = 0;
+  previousLogoFrame = -1;
+  logoVideo.hidden = true;
+  logoFrame.hidden = true;
+}
+
+function showStaticLogo() {
+  clearLandingLogoFrame();
+  landingLogo.removeAttribute('data-intro-pending');
+}
+
+function resetLandingLogo() {
+  if (!logoVideo) return;
+  cancelAnimationFrame(logoPlaybackRequest);
+  logoPlaybackAttempt++;
+  logoVideo.pause();
+  if (logoVideo.currentTime > 0) logoVideo.currentTime = 0;
+  clearLandingLogoFrame();
+  landingLogo.setAttribute('data-intro-pending', '');
+  logoPlayButton.hidden = true;
+  logoPlayed = false;
+}
+
+function renderLandingLogo() {
+  if (!compositeLogoFrame && typeof createLogoCompositor === 'function') compositeLogoFrame = createLogoCompositor(logoFrame);
+  if (!compositeLogoFrame) {
+    showStaticLogo();
+    return;
+  }
+  const attempt = ++logoPlaybackAttempt;
+  logoPlayButton.hidden = true;
+  landingLogo.setAttribute('data-intro-pending', '');
+  logoVideo.hidden = false;
+  logoVideo.play().catch(error => {
+    if (attempt !== logoPlaybackAttempt) return;
+    showStaticLogo();
+    logoPlayButton.hidden = error.name !== 'NotAllowedError';
+  });
+}
+
+function queueLogoFrame() {
+  logoFrameRequest = videoFrameCallbacks
+    ? logoVideo.requestVideoFrameCallback(drawLogoFrame)
+    : requestAnimationFrame(drawLogoFrame);
+}
+
+function drawLogoFrame() {
+  logoFrameRequest = 0;
+  if (logoVideo.hidden || logoVideo.paused) return;
+
+  const frame = Math.floor(logoVideo.currentTime * 25);
+  if (logoVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && (videoFrameCallbacks || frame !== previousLogoFrame)) {
+    if (!compositeLogoFrame(logoVideo)) {
+      logoVideo.pause();
+      showStaticLogo();
+      return;
+    }
+    logoFrame.hidden = false;
+    previousLogoFrame = frame;
+  }
+  queueLogoFrame();
+}
+
+function playLandingLogo() {
+  if (!logoVideo?.src || !logoPageShown || logoPlayed || document.hidden || !$('landing').classList.contains('active')) return;
+  if (logoVideo.error) {
+    showStaticLogo();
+    return;
+  }
+
+  logoPlayed = true;
+  logoPlaybackRequest = requestAnimationFrame(renderLandingLogo);
+}
+
+if (logoVideo) {
+  logoVideo.addEventListener('playing', () => {
+    if (!logoVideo.hidden && !logoFrameRequest) queueLogoFrame();
+  });
+  logoVideo.addEventListener('ended', showStaticLogo);
+  logoVideo.addEventListener('error', showStaticLogo);
+  logoPlayButton.addEventListener('click', renderLandingLogo);
+  logoVideo.src = logoVideo.dataset.src;
+}
+window.addEventListener('pageshow', () => {
+  logoPageShown = true;
+  playLandingLogo();
+});
+window.addEventListener('pagehide', () => {
+  logoPageShown = false;
+  resetLandingLogo();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetLandingLogo();
+  else playLandingLogo();
+});
+
 const landingStatusBand = document.querySelector('.landing-status-band');
 function updateLandingEdge() {
   const surface = document.querySelector('.overlay:not([hidden])') || document.querySelector('.screen.active');
@@ -38,6 +151,8 @@ function account() {
 
 function scene(id, focusId) {
   document.querySelectorAll('.screen').forEach(element => element.classList.toggle('active', element.id === id));
+  if (id === 'landing') playLandingLogo();
+  else resetLandingLogo();
   $(focusId)?.focus();
 }
 
@@ -169,31 +284,54 @@ $('login-form').onsubmit = async event => {
 
 const standalone = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true;
 const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-if (ios && !standalone) $('install-open').hidden = false;
+const installDialog = $('install');
+const openInstallButton = $('install-open');
+const closeInstallButton = $('install-x');
+const installButton = $('install-btn');
+
+function closeInstall() {
+  if (installDialog.hidden) return;
+  installDialog.hidden = true;
+  $('landing').inert = false;
+  (openInstallButton.hidden ? $('explore') : openInstallButton).focus();
+}
+
+if (ios && !standalone) openInstallButton.hidden = false;
 addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   promptEvent = event;
-  $('install-open').hidden = standalone;
+  openInstallButton.hidden = standalone;
 });
-$('install-open').onclick = () => {
+openInstallButton.onclick = () => {
   $('install-copy').innerHTML = ios ? 'Tocca <b>tre punti</b>, poi <b>Condividi</b>, <b>Visualizza altro</b> e <b>Aggiungi alla schermata Home</b>.' : 'Installa la web app e aggiungila alla schermata Home.';
-  $('install-btn').hidden = !promptEvent;
-  $('install').hidden = false;
-  $('install-x').focus();
+  installButton.hidden = !promptEvent;
+  installDialog.hidden = false;
+  $('landing').inert = true;
+  closeInstallButton.focus();
 };
-$('install-btn').onclick = async () => {
+installButton.onclick = async () => {
   await promptEvent?.prompt();
   promptEvent = null;
-  $('install').hidden = true;
-  $('install-open').hidden = true;
+  openInstallButton.hidden = true;
+  closeInstall();
 };
-$('install-x').onclick = () => {
-  $('install').hidden = true;
-  $('install-open').focus();
-};
+closeInstallButton.onclick = closeInstall;
+installDialog.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeInstall();
+  } else if (event.key === 'Tab') {
+    const last = installButton.hidden ? closeInstallButton : installButton;
+    const edge = event.shiftKey ? closeInstallButton : last;
+    if (document.activeElement === edge) {
+      event.preventDefault();
+      (event.shiftKey ? last : closeInstallButton).focus();
+    }
+  }
+});
 addEventListener('appinstalled', () => {
-  $('install').hidden = true;
-  $('install-open').hidden = true;
+  openInstallButton.hidden = true;
+  closeInstall();
 });
 if ('serviceWorker' in navigator) {
   addEventListener('load', () => navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {}));

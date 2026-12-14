@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#111e19">
 <title>Pixel Punch - Agency Arcade</title>
-<link rel="icon" href="../../assets/icon-512.png">
+<link rel="icon" type="image/png" sizes="48x48" href="../../assets/arcade-favicon-48.png">
 <link rel="preload" as="image" href="assets/copertina.webp" type="image/webp" fetchpriority="high">
 <script defer src="../../shared/vendor/phaser/phaser.min.js"></script>
 
@@ -190,9 +190,17 @@
     };
     runButton.addEventListener('pointerdown', event => { event.preventDefault(); setRunning(true); });
     ['pointerup', 'pointercancel', 'pointerout'].forEach(name => runButton.addEventListener(name, () => setRunning(false)));
-    window.addEventListener('blur', () => { resetJoystick(); setRunning(false); });
-
     const action = name => window.dispatchEvent(new CustomEvent('pixelpunch-action', { detail: name }));
+    const pauseOnFocusLoss = () => {
+      resetJoystick();
+      setRunning(false);
+      action('focus-loss');
+    };
+    window.addEventListener('blur', pauseOnFocusLoss);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) pauseOnFocusLoss();
+    });
+
     const coverStart = document.getElementById('punch-cover-start');
     const handleCoverKey = event => {
       if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
@@ -255,6 +263,6 @@
 </script>
 
 <!-- CARICA IL NUOVO MOTORE ISOLATO MODIFICATO -->
-<script defer src="game.js?v=20261211l"></script>
+<script defer src="game.js?v=20261211v"></script>
 </body>
 </html>

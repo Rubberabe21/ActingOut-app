@@ -1,16 +1,16 @@
-const CACHE = 'acting-arcade-shell-v25';
+const CACHE = 'acting-arcade-shell-v34';
 const SHELL = [
-  './index.html', './landing/start.css?v=20261211i', './landing/start.js?v=20261211i',
-  './hub/index.html', './hub/hub.css?v=20261211i', './hub/hub-flow.css?v=20261211i', './hub/hub-flow.js?v=20261211i',
+  './index.html', './landing/start.css?v=20261211v', './landing/logo-composite.js?v=20261211r', './landing/start.js?v=20261211v',
+  './hub/index.html', './hub/hub.css?v=20261211i', './hub/hub-flow.css?v=20261211v', './hub/hub-flow.js?v=20261211i',
   './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261210qa',
   './shared/css/studio-characters.css?v=20261211f', './shared/js/studio-characters.js?v=20261211i',
   './shared/js/score-manager.js?v=20261210qa', './manifest.json?v=20261211i',
-  './assets/icon-512.png', './assets/hub/logo.webp', './assets/hub/sfondostart.webp',
+  './assets/arcade-favicon-48.png', './assets/arcade-icon-180.png', './assets/hub/logo.webp', './assets/hub/sfondostart.webp',
   './assets/hub/characters/front/tommi.webp', './assets/hub/characters/walk/tommi.webp'
 ];
 const PAGE_PATH = /^(?:(?:hub|games\/(?:deadline-drive|feedback-invaders|file-bomber|pixel-punch))\/)?(?:index\.html)?$/;
 const CODE_PATH = /^(?:landing|shared|hub|games)\/.*\.(?:css|js)$/i;
-const MEDIA_PATH = /^(?:assets\/|games\/[^/]+\/assets\/).*\.(?:aac|gif|ico|jpe?g|m4a|mp3|mp4|ogg|png|svg|wav|webm|webp|woff2?)$/i;
+const MEDIA_PATH = /^(?:assets\/|games\/[^/]+\/assets\/).*\.(?:aac|gif|ico|jpe?g|m4a|mov|mp3|mp4|ogg|png|svg|wav|webm|webp|woff2?)$/i;
 
 self.addEventListener('install', event => {
   const freshShell = SHELL.map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' }));

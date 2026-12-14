@@ -216,8 +216,8 @@ body {
   background: linear-gradient(160deg, #ffe2ae, #e8ad61);
   border: 2px solid #ffe6bc;
   color: #281d27;
-  font: 800 21px/1 var(--invaders-display);
-  letter-spacing: 0.08em;
+  font: 800 17px/1 var(--invaders-display);
+  letter-spacing: 0.02em;
   border-radius: 50%;
   box-shadow: 0 4px 0 #6e503e;
   display: flex;

@@ -121,6 +121,10 @@
     });
   }
 
+  function fitPunchText(text, maxWidth, maxHeight = Infinity) {
+    return text.setScale(Math.min(1, maxWidth / text.width, maxHeight / text.height));
+  }
+
   function bindIntermissionActions(scene, advance) {
     scene.actionHandler = ({ detail: action }) => {
       if (scene.started || scene.navigationTask) return;
@@ -702,10 +706,14 @@
         { title: '▼ MALUS', detail: p.malus, color: '#ff9aca' }
       ].forEach(({ title, detail, color }, index) => {
         const left = inset + index * (traitWidth + gap);
+        const detailWidth = traitWidth - 28;
+        const detailText = punchText(this, left + 14, traitsTop + 49, detail, 20, {
+          lineSpacing: 3, wordWrap: { width: detailWidth }
+        });
         this.pageObjects.add([
           punchPanel(this, left + traitWidth / 2, traitsTop + traitHeight / 2, traitWidth, traitHeight),
           punchTitle(this, left + 14, traitsTop + 11, title, 26, { color }),
-          punchText(this, left + 14, traitsTop + 49, detail, 20, { lineSpacing: 3, wordWrap: { width: traitWidth - 28 } })
+          fitPunchText(detailText, detailWidth, traitHeight - 59)
         ]);
       });
 
@@ -929,8 +937,14 @@
         this.add.rectangle(65, y, 62, 62, PUNCH_STYLE.ink).setStrokeStyle(1, PUNCH_STYLE.frame);
         ensureActorSheet(this, spriteKey, 12, 0xd13757 + (index + 1) * 1600);
         this.add.sprite(65, y, spriteKey, 0).setDisplaySize(70, 70);
-        punchTitle(this, 107, y - 41, enemyInfo.name, 25, { color: '#ff9aca' });
-        punchText(this, 107, y - 6, enemyInfo.text, 20, { lineSpacing: 4, wordWrap: { width: W - 140 } });
+        const title = punchTitle(this, 107, y - 41, enemyInfo.name, 25, { color: '#ff9aca' });
+        const copyWidth = W - 140;
+        const copy = punchText(this, 107, y - 6, enemyInfo.text, 20, { lineSpacing: 4, wordWrap: { width: copyWidth } });
+        const textGap = copy.y - title.y;
+        const textInset = 8;
+        fitPunchText(copy, copyWidth, cardHeight - textGap - 2 * textInset);
+        copy.y = Math.min(copy.y, y + cardHeight / 2 - textInset - copy.displayHeight);
+        title.y = copy.y - textGap;
       });
 
       punchButton(this, W / 2, MENU_BUTTON_Y, W - 48, MENU_BUTTON_HEIGHT, 'ENTRA IN AZIONE ►', () => this.startGame());
@@ -1091,6 +1105,7 @@
       this.actionHandler = event => this.handleExternalAction(event.detail);
       window.addEventListener('pixelpunch-action', this.actionHandler);
       this.events.once('shutdown', () => window.removeEventListener('pixelpunch-action', this.actionHandler));
+      if (document.hidden) this.handleExternalAction('focus-loss');
     }
 
     createFallbacks() {
@@ -1279,7 +1294,9 @@
       this.powerStatusBack = this.add.rectangle(8, 67, 238, 43, PUNCH_STYLE.panel, 0.98)
         .setOrigin(0, 0).setStrokeStyle(2, PUNCH_STYLE.accent).setScrollFactor(0).setDepth(10002);
       this.powerStatusTitle = punchTitle(this, 17, 70, '⚡ BOOST ATTIVO', 15, { color: PUNCH_STYLE.accentHex }).setScrollFactor(0).setDepth(10003);
-      this.powerStatusText = punchTitle(this, 17, 88, '', 17, { color: PUNCH_STYLE.cream }).setScrollFactor(0).setDepth(10003);
+      this.powerStatusText = punchTitle(this, 17, 88, '', 17, {
+        color: PUNCH_STYLE.cream, wordWrap: { width: W - 34 }
+      }).setScrollFactor(0).setDepth(10003);
 
       this.hud.add([
         this.hudBack, this.leftHudPanel, this.centerHudPanel, this.rightHudPanel,
@@ -1363,7 +1380,12 @@
       const hasStatuses = statuses.length > 0;
       this.powerStatusBack?.setVisible(hasStatuses);
       this.powerStatusTitle?.setVisible(hasStatuses);
-      this.powerStatusText?.setVisible(hasStatuses).setText(statuses.join('  •  '));
+      const statusText = this.powerStatusText?.setVisible(hasStatuses);
+      const statusLine = statuses.join('  •  ');
+      if (statusText && statusText.text !== statusLine) {
+        statusText.setText(statusLine);
+        this.powerStatusBack.setSize(Math.max(238, statusText.width + 18), Math.max(43, statusText.height + 26));
+      }
       if (this.energyAura?.active) {
         if (!this.isPowerActive('supercharge') || this.stagePower === 'supercharge') {
           if (!this.isPowerActive('supercharge')) { this.energyAura.destroy(); this.energyAura = null; }
@@ -1447,8 +1469,10 @@
         ...this.bossHazards.map(hazard => hazard.sprite)]
         .filter(actor => actor?.anims?.isPlaying);
       this.pausedAnimations.forEach(actor => actor.anims.pause());
-      if (!showOverlay) return;
+      if (showOverlay) this.showPauseOverlay();
+    }
 
+    showPauseOverlay() {
       this.pauseOverlay = this.add.container(0, 0).setScrollFactor(0).setDepth(30000);
       const bg = this.add.rectangle(W / 2, H / 2, W, H, PUNCH_STYLE.ink, 0.84).setInteractive();
       const panel = punchPanel(this, W / 2, H / 2, W - 80, 146);
@@ -1475,6 +1499,17 @@
 
     handleExternalAction(action) {
       if (this.navigationTask) return;
+      if (action === 'focus-loss') {
+        if (this.stageEnded) return;
+        this.input.keyboard.resetKeys();
+        if (this.pausedForOptions) {
+          this.pausedForOptions = false;
+          this.showPauseOverlay();
+        } else {
+          this.pauseGame();
+        }
+        return;
+      }
       if (action === 'options-open') {
         this.optionsOpen = true;
         this.pausedForOptions = !this.isPausedState && !this.stageEnded;
@@ -2382,7 +2417,11 @@
       this.hpBar.width = 172 * (this.hp / 100);
       this.hpShine.width = 168 * (this.hp / 100);
       this.hpValueText.setText(`${Math.ceil(this.hp)} HP`);
-      this.scoreText.setText(`★ ${this.score.toString().padStart(6, '0')}`);
+      const scoreLabel = `★ ${this.score.toString().padStart(6, '0')}`;
+      if (this.scoreText.text !== scoreLabel) {
+        this.scoreText.setText(scoreLabel);
+        fitPunchText(this.scoreText, this.rightHudPanel.width - 14);
+      }
       if (!this.arenaLocked) {
         this.stageText.setText(`STAGE ${this.stage}/5\nFIGHT ${Math.min(this.arenaIndex + 1, 5)}/5`);
       } else if (this.arenaIndex === BOSS_ARENA_INDEX) {

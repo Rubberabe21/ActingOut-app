@@ -2,8 +2,10 @@ const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
 const COLS = 13, ROWS = 17, CELL_SIZE = 36, HUD_HEIGHT = 60, TRACK_HEADER_W = 50;
+const PANIC_STRIP_HEIGHT = 20;
 const CANVAS_W = COLS * CELL_SIZE; // 468px
 const CANVAS_H = ROWS * CELL_SIZE + HUD_HEIGHT; // 672px
+const DELIVERY_VERSION = 100;
 const DASHBOARD = {
   ink: '#0c100e',
   panel: '#181e1a',
@@ -78,7 +80,7 @@ function showSettings() {
   renderOptionButtons();
   btnCloseSettings.textContent = resumeAfterSettings ? 'RIPRENDI' : 'SALVA E CHIUDI ►';
   ArcadeGameShell.showModal(settingsModal);
-  btnCloseSettings.focus?.();
+  settingsActions.parentElement.scrollTop = 0;
 }
 
 let resumeAfterSettings = false;
@@ -312,12 +314,15 @@ const PICKUP_TYPES = {
   DROP_FRAME:  { id: 'DROP_FRAME', label: 'DROP FRAME', detail: 'Sistema rallentato per 6s', pts: -100, isMalus: true, slowFactor: 0.7, duration: 360, icon: pickupImages.DROP_FRAME },
   DISK_FULL:   { id: 'DISK_FULL', label: 'BUFFERING', detail: 'Controlli invertiti per 5s', pts: -200, isMalus: true, invertControls: true, duration: 300, icon: pickupImages.DISK_FULL }
 };
+const PICKUP_POOL = Object.values(PICKUP_TYPES);
+const SAFE_PICKUP_CHANCE = 0.40;
+const EXTRA_RECOVERY_CHANCE = 0.30;
 
 const rulesGuideTitle = 'TIMELINE PROTOCOLS';
 const rulesGuide = [
   {
     title: '1. SCHIVA LE CLIP E I RENDER',
-    lines: ['Schiva ogni blocco ostacolo in', 'movimento sulle tracce!']
+    lines: ['Schiva le clip in movimento sulle tracce.', `Raggiungi la V${DELIVERY_VERSION} per consegnare!`]
   },
   {
     title: '2. POWERUPS & BONUS',
@@ -472,10 +477,21 @@ function startPanicWave() {
   playSound('alarm');
 }
 
+function chooseSafeLanePickup() {
+  const roll = Math.random();
+  if (roll < SAFE_PICKUP_CHANCE) {
+    return PICKUP_POOL[Math.floor(Math.random() * PICKUP_POOL.length)];
+  }
+  if (roll < SAFE_PICKUP_CHANCE + EXTRA_RECOVERY_CHANCE) {
+    return Math.random() < 0.5 ? PICKUP_TYPES.AUTO_SAVE : PICKUP_TYPES.EXTRA_LIFE;
+  }
+  return null;
+}
+
 function createNewLane(isInitialSetup = false, r = 0) {
   if (!isInitialSetup) totalLanesGenerated++;
 
-  const laneLevelIndex = Math.floor(totalLanesGenerated / 5) + 1;
+  const laneLevelIndex = Math.min(DELIVERY_VERSION, Math.floor(totalLanesGenerated / 5) + 1);
   const isSafe = isInitialSetup
     ? (r + 1) % 5 === 0 || r === 0 || r >= ROWS - 2
     : totalLanesGenerated % 5 === 0;
@@ -525,13 +541,9 @@ function createNewLane(isInitialSetup = false, r = 0) {
         });
       }
     } while (x < CANVAS_W + CELL_SIZE * 2);
-  } else if (Math.random() < 0.40) {
-    let keys = Object.keys(PICKUP_TYPES);
-    let key = keys[Math.floor(Math.random() * keys.length)];
-    laneObj.pickups.push({
-      gx: Math.floor(Math.random() * (COLS - 3)) + 2,
-      type: PICKUP_TYPES[key]
-    });
+  } else {
+    const type = chooseSafeLanePickup();
+    if (type) laneObj.pickups.push({ gx: Math.floor(Math.random() * (COLS - 3)) + 2, type });
   }
 
   return laneObj;
@@ -857,6 +869,11 @@ function captureAutosaveCheckpoint() {
 
 function restoreAutosaveCheckpoint() {
   if (!autosaveCheckpoint) return false;
+  // Subtracting the row from the scroll count identifies the same track after scrolling.
+  const savedTrack = autosaveCheckpoint.totalLanesGenerated - autosaveCheckpoint.gy;
+  const currentTrack = totalLanesGenerated - player.gy;
+  if (savedTrack > currentTrack) return false;
+
   score = autosaveCheckpoint.score;
   currentLevel = autosaveCheckpoint.currentLevel;
   maxReachedLevel = autosaveCheckpoint.maxReachedLevel;
@@ -902,29 +919,36 @@ function checkCollisions() {
 }
 
 function safeRespawnRow() {
-  const firstSearchRow = Math.min(player.gy, ROWS - 2, panicModeActive ? voidGy - 2 : ROWS - 2);
-  for (let r = firstSearchRow; r >= 1; r--) {
+  // Higher row indices are behind the player, toward the bottom of the screen.
+  for (let r = player.gy; r < activeLanes.length; r++) {
     if (activeLanes[r]?.type === 'SAFE') return r;
   }
-  for (let r = ROWS - 2; r >= 1; r--) {
-    if (activeLanes[r]?.type === 'SAFE') return r;
-  }
-  return ROWS - 2;
+  return player.gy;
+}
+
+function finishRun(completed) {
+  clearMovement();
+  deliveryComplete = completed;
+  gameState = 'gameover';
+  playSound(completed ? 'pickup' : 'fail');
+  saveScore().catch(reportScoreSaveFailure);
+  ArcadeGameShell.showEndActions({
+    onRetry: retryGame,
+    onExit: exitGame,
+    retryLabel: completed ? '↻ RIGIOCA' : '↻ RIPROVA'
+  });
 }
 
 function hitPlayer() {
   if (gameState !== 'playing' || player.invTimer > 0 || player.guardTimer > 0) return;
-  clearMovement();
   lives--;
   playSound('crash');
   addParticles(player.gx * CELL_SIZE + CELL_SIZE / 2, player.gy * CELL_SIZE + HUD_HEIGHT, '#ff0055', 20);
 
   if (lives <= 0) {
-    gameState = 'gameover';
-    playSound('fail');
-    saveScore().catch(reportScoreSaveFailure);
-    ArcadeGameShell.showEndActions({ onRetry: retryGame, onExit: exitGame });
+    finishRun(false);
   } else {
+    clearMovement();
     const recovered = restoreAutosaveCheckpoint();
     if (!recovered) {
       player.gx = Math.floor(COLS / 2);
@@ -1101,12 +1125,13 @@ function drawGameWorld() {
   if (panicModeActive) {
     let secLeft = Math.ceil(panicTimer / 60);
     ctx.fillStyle = '#75251d';
-    ctx.fillRect(TRACK_HEADER_W, HUD_HEIGHT, CANVAS_W - TRACK_HEADER_W, 20);
+    ctx.fillRect(TRACK_HEADER_W, HUD_HEIGHT, CANVAS_W - TRACK_HEADER_W, PANIC_STRIP_HEIGHT);
     ctx.fillStyle = DASHBOARD.cream;
     ctx.font = '800 13px ' + DISPLAY_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`⚡ ONDATA #${panicWaveCount} (INTENSITÀ x${panicWaveCount}) - ${secLeft}s`, (CANVAS_W + TRACK_HEADER_W) / 2, HUD_HEIGHT + 10);
+    ctx.fillText(`⚡ ONDATA #${panicWaveCount} (INTENSITÀ x${panicWaveCount}) - ${secLeft}s`,
+      (CANVAS_W + TRACK_HEADER_W) / 2, HUD_HEIGHT + PANIC_STRIP_HEIGHT / 2, CANVAS_W - TRACK_HEADER_W - 16);
   }
 }
 
@@ -1148,7 +1173,8 @@ function drawSinglePlayer() {
 function drawActivePickupStatus() {
   const status = activePickupStatus;
   const type = status.type;
-  const x = 58, y = HUD_HEIGHT + 8, w = CANVAS_W - 72, h = 50;
+  const x = 58, y = HUD_HEIGHT + (panicModeActive ? PANIC_STRIP_HEIGHT : 0) + 8, w = CANVAS_W - 72, h = 50;
+  const textWidth = w - 60;
   const progress = Math.max(0, Math.min(1, status.timer / status.total));
 
   ctx.save();
@@ -1167,15 +1193,15 @@ function drawActivePickupStatus() {
   ctx.fillStyle = accent;
   ctx.font = '800 15px ' + DISPLAY_FONT;
   const seconds = type.duration ? `  ${Math.ceil(status.timer / 60)}s` : '';
-  ctx.fillText(`${type.label}${seconds}`, x + 51, y + 14);
+  ctx.fillText(`${type.label}${seconds}`, x + 51, y + 14, textWidth);
   ctx.fillStyle = DASHBOARD.cream;
   ctx.font = '700 13px ' + BODY_FONT;
-  ctx.fillText(type.detail, x + 51, y + 29);
+  ctx.fillText(type.detail, x + 51, y + 29, textWidth);
 
   ctx.fillStyle = DASHBOARD.line;
-  ctx.fillRect(x + 51, y + 40, w - 60, 3);
+  ctx.fillRect(x + 51, y + 40, textWidth, 3);
   ctx.fillStyle = accent;
-  ctx.fillRect(x + 51, y + 40, (w - 60) * progress, 3);
+  ctx.fillRect(x + 51, y + 40, textWidth * progress, 3);
   ctx.restore();
 }
 
@@ -1189,7 +1215,7 @@ function drawSaveBanner() {
   ctx.font = '800 20px ' + DISPLAY_FONT;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(saveBanner.label, x + 16, y + 23);
+  ctx.fillText(saveBanner.label, x + 16, y + 23, w - 32);
   ctx.fillStyle = DASHBOARD.line;
   ctx.fillRect(x + 16, y + 43, w - 32, 4);
   ctx.fillStyle = DASHBOARD.petrol;
@@ -1399,9 +1425,9 @@ function drawScreens() {
     drawDashboardInset(boxX + 18, boxY + 369, boxW - 36, 141);
     drawGuideLabel('🎯 OBIETTIVO DEL VIDEOMAKER', contentX, boxY + 397, DASHBOARD.petrol);
     drawGuideLines([
-      '• Risali le tracce fino alla V15.',
-      '• Resisti 20 secondi alla prima ondata Panico',
-      '  per consegnare il progetto!'
+      `• Risali le tracce fino alla V${DELIVERY_VERSION}.`,
+      '• Durante la corsa scattano le ondate Panico.',
+      '  Continua a salire per consegnare il progetto!'
     ], contentX, boxY + 431, contentWidth);
 
     drawDashboardButton(BRIEFING_ACTION, 'AVANTI: REGOLE DI GIOCO ►');
@@ -1543,13 +1569,14 @@ function drawScreens() {
   if (gameState === 'gameover') {
     const resultX = boxX + 25;
     const resultWidth = boxW - 50;
+    const accent = deliveryComplete ? DASHBOARD.petrol : DASHBOARD.alert;
 
-    drawDashboardPanel(boxX, 96, boxW, 454, DASHBOARD.alert);
-    drawDashboardHeading('DEADLINE MISSED! 💀', 135, DASHBOARD.alert);
+    drawDashboardPanel(boxX, 96, boxW, 454, accent);
+    drawDashboardHeading(deliveryComplete ? 'CONSEGNA COMPLETATA!' : 'DEADLINE MISSED! 💀', 135, accent);
 
     ctx.fillStyle = DASHBOARD.cream;
     ctx.font = '700 16px ' + BODY_FONT;
-    ctx.fillText('CRASH DEL SISTEMA DI EXPORT', CANVAS_W / 2, 170, resultWidth);
+    ctx.fillText(deliveryComplete ? `TIMELINE V${DELIVERY_VERSION} RAGGIUNTA` : 'CRASH DEL SISTEMA DI EXPORT', CANVAS_W / 2, 170, resultWidth);
 
     drawDashboardInset(resultX, 193, resultWidth, 126);
     drawDashboardHeading('PUNTEGGIO: ' + score, 235, DASHBOARD.amber, resultWidth - 20);
@@ -1783,18 +1810,9 @@ function update() {
       saveBanner.elapsed++;
       if (--saveBanner.timer <= 0) saveBanner = null;
     }
-    const lastDeliveryTick = panicModeActive && panicWaveCount === 1 && panicTimer === 1;
     updateVehicles();
     if (gameState === 'playing') updatePlayer();
-    if (lastDeliveryTick && gameState === 'playing' && !deliveryComplete && !panicModeActive && panicCooldown > 0) {
-      deliveryComplete = true;
-      highScore = Math.max(highScore, score);
-      showSaveBanner('CONSEGNA COMPLETATA');
-      ArcadeScoreManager.saveGameScore({
-        gameKey: 'deadlineDrive', score, countGame: false, storyCompleted: true,
-        run: scoreRun, eventId: `${scoreRun.eventId}-delivery`
-      }).catch(reportScoreSaveFailure);
-    }
+    if (gameState === 'playing' && activeLanes[player.gy]?.levelNumber >= DELIVERY_VERSION) finishRun(true);
   } else {
     menuFrame++;
   }

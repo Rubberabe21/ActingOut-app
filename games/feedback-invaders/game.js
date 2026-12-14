@@ -67,7 +67,7 @@ sensSlider.oninput = () => {
 };
 
 btnOpenSettings.onclick = () => {
-  if (optionsOpen) return;
+  if (optionsOpen || gameNavigationTask) return;
   optionsOpen = true;
   resumeAfterOptions = state === 'playing';
   if (resumeAfterOptions) state = 'PAUSE';
@@ -115,10 +115,11 @@ bindGuideButton(btnClosePerks, perksModal, settingsModal, btnOpenPerks);
 
 btnMenuTop.onclick = () => {
   getAC();
-  void saveScore(score, { storyCompleted: state === 'victory' }).catch(() => {});
-  resetRun();
-  modeMenu.hidden = true;
-  state = 'COVER';
+  void leaveRun(score, () => {
+    resetRun();
+    modeMenu.hidden = true;
+    state = 'COVER';
+  }).catch(() => {});
 };
 
 btnExitTop.onclick = () => {
@@ -253,7 +254,7 @@ let hiScore = readHighScore(gameMode);
 let scoreSaveTask = null;
 let scoreRun = null;
 let scoreSaveQueue = Promise.resolve();
-let gameExitTask = null;
+let gameNavigationTask = null;
 
 async function refreshProfileStats() {
   try {
@@ -279,7 +280,7 @@ function updateProfileStats(user) {
 }
 
 function restoreModeSelection() {
-  if (!endlessUnlocked || !skippedModeMenu || optionsOpen || gameExitTask ||
+  if (!endlessUnlocked || !skippedModeMenu || optionsOpen || gameNavigationTask ||
       !['STORY', 'RULES', 'POWERUPS_INFO'].includes(state)) return false;
   openModeMenu();
   return true;
@@ -308,18 +309,23 @@ function saveScore(finalScore, { storyCompleted = false } = {}) {
   return task;
 }
 
-function exitGame(finalScore) {
-  if (gameExitTask) return gameExitTask;
+function leaveRun(finalScore, navigate) {
+  if (gameNavigationTask) return gameNavigationTask;
   if (state === 'playing') togglePause();
+  btnMenuTop.disabled = true;
   btnExitTop.disabled = true;
-  gameExitTask = saveScore(finalScore, { storyCompleted: state === 'victory' })
-    .then(() => ArcadeGameShell.navigateToHub())
-    .catch(error => {
-      gameExitTask = null;
+  gameNavigationTask = saveScore(finalScore, { storyCompleted: state === 'victory' })
+    .then(navigate)
+    .finally(() => {
+      gameNavigationTask = null;
+      btnMenuTop.disabled = false;
       btnExitTop.disabled = false;
-      throw error;
     });
-  return gameExitTask;
+  return gameNavigationTask;
+}
+
+function exitGame(finalScore) {
+  return leaveRun(finalScore, ArcadeGameShell.navigateToHub);
 }
 
 let state = 'COVER';
@@ -440,7 +446,7 @@ function sfxPlayerHit() {
 }
 
 function advanceMenuState() {
-  if (optionsOpen) return;
+  if (optionsOpen || gameNavigationTask) return;
   if (state === 'COVER') {
     if (endlessUnlocked || profileReady) {
       if (endlessUnlocked) openModeMenu();
@@ -467,7 +473,7 @@ function advanceMenuState() {
 function finishCoverStart() {
   if (!coverStarting) return;
   coverStarting = false;
-  if (state !== 'COVER' || optionsOpen || gameExitTask) return;
+  if (state !== 'COVER' || optionsOpen || gameNavigationTask) return;
   if (endlessUnlocked) openModeMenu();
   else {
     selectMode('story');
@@ -483,7 +489,7 @@ function openModeMenu() {
 }
 
 function selectMode(mode) {
-  if (mode === 'endless' && !endlessUnlocked) return;
+  if (gameNavigationTask || (mode === 'endless' && !endlessUnlocked)) return;
   gameMode = mode;
   hiScore = readHighScore(mode);
   modeMenu.hidden = true;
@@ -557,6 +563,7 @@ function resetControls() {
 }
 
 function togglePause() {
+  if (gameNavigationTask) return;
   resetControls();
   state = state === 'playing' ? 'PAUSE' : 'playing';
 }
@@ -1400,18 +1407,18 @@ function drawBriefingBackground() {
   ctx.restore();
 }
 
-function drawScreenHeading(text, y, size = 34, color = invadersColors.text) {
+function drawScreenHeading(text, y, size = 34, color = invadersColors.text, maxWidth = W - 44) {
   ctx.save();
   ctx.font = displayFont(size);
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, W / 2, y, W - 44);
+  ctx.fillText(text, W / 2, y, maxWidth);
   ctx.restore();
 }
 
-function drawContinuePrompt(label, hint, y = H - 52, size = 26) {
-  drawScreenHeading(label, y, size, invadersColors.amber);
+function drawContinuePrompt(label, hint, y = H - 52, size = 26, maxWidth) {
+  drawScreenHeading(label, y, size, invadersColors.amber, maxWidth);
   drawCrispText(hint, W / 2, y + 24, copyFont(15), invadersColors.muted, 'center', null);
 }
 
@@ -1547,9 +1554,10 @@ function drawScreens() {
     }
 
     if (state === 'COVER') {
-      drawInterfacePanel(82, H - 113, W - 164, 83, invadersColors.amber);
-      if (coverStarting) drawContinuePrompt('CARICO LE MODALITÀ…', '', H - 82, 22);
-      else drawContinuePrompt('PREMI SPARO PER COMINCIARE ►', 'OPPURE TOCCA O PREMI INVIO', H - 82, 22);
+      const panelWidth = W - 164;
+      drawInterfacePanel(82, H - 113, panelWidth, 83, invadersColors.amber);
+      if (coverStarting) drawContinuePrompt('CARICO LE MODALITÀ…', '', H - 82, 22, panelWidth - 24);
+      else drawContinuePrompt('PREMI SPARO PER COMINCIARE ►', 'OPPURE TOCCA O PREMI INVIO', H - 82, 22, panelWidth - 24);
     }
     return;
   }
@@ -1810,7 +1818,7 @@ function update() {
 
   if (shakeTime > 0) shakeTime--;
 
-  if (optionsOpen) return;
+  if (optionsOpen || gameNavigationTask) return;
 
   if (state === 'dead') {
     deathTimer--; updateParticles();

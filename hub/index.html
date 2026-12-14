@@ -9,8 +9,8 @@
 
 <title>Agency Arcade</title>
 
-<link rel="icon" type="image/png" href="../assets/icon-512.png">
-<link rel="apple-touch-icon" href="../assets/icon-512.png">
+<link rel="icon" type="image/png" sizes="48x48" href="../assets/arcade-favicon-48.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../assets/arcade-icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#07131d" media="(pointer: coarse), (max-width: 699px)">
@@ -25,7 +25,7 @@
 <script src="printer-predictions.js"></script>
 
 <link rel="stylesheet" href="hub.css?v=20261211i">
-<link rel="stylesheet" href="hub-flow.css?v=20261211i">
+<link rel="stylesheet" href="hub-flow.css?v=20261211v">
 <link rel="stylesheet" href="../shared/css/arcade-ui.css?v=20261209">
 <link rel="stylesheet" href="../shared/css/studio-characters.css?v=20261211f">
 </head>
@@ -562,7 +562,6 @@ window.addEventListener('arcade:sessionchange', () => {
   if (identity !== studioIdentity) {
     studioIdentity = identity;
     adviceArchiveRequest?.abort();
-    if (document.getElementById('leaderboard-modal').style.display === 'flex') switchLBTab(currentLBGameKey);
     if (profileModal.style.display === 'flex') {
       closeProfileModal();
       if (user?.account) openProfileModal();
@@ -715,6 +714,15 @@ function renderGamerRank(user, total, invadersCleared) {
 }
 
 const VIGLIANI_TEXT_OFFSET_X = 70;
+const STUDIO_VIDEO_ASSETS = {
+  npc_video: ['personaggio-optimized.mp4', 'personaggio.webp'],
+  gabri_video: ['gabri-optimized.mp4', 'gabri.webp'],
+  raffa_video: ['raffa-optimized.mp4', 'raffa.webp'],
+  pierri_video: ['pierri-optimized.mp4', 'pierri.webp'],
+  morena_video: ['morena-optimized.mp4', 'morena.webp'],
+  scintu_video: ['scintu.mp4', 'scintu.webp'],
+  vigliani_video: ['vigliani-optimized.mp4', 'vigliani.webp']
+};
 
 function createStudioGame(selectedSkin, attempt) {
 const Phaser = window.Phaser;
@@ -762,20 +770,17 @@ this.load.on('progress', value => {
   watchStudioLoad(attempt);
 });
 this.load.on('loaderror', file => {
-  if (file.type !== 'video') failStudio(attempt, new Error(`Risorsa Studio mancante: ${file.key}`));
+  if (!(file.key in STUDIO_VIDEO_ASSETS)) failStudio(attempt, new Error(`Risorsa Studio mancante: ${file.key}`));
 });
 
 this.load.image('background', '../assets/hub/background.webp');
 this.load.spritesheet('advice_printer', '../assets/hub/stampante.webp', { frameWidth: 256, frameHeight: 256 });
 
 if (navigator.onLine !== false) {
-this.load.video('npc_video', '../assets/hub/personaggio-optimized.mp4', 'loadeddata', false, true);
-this.load.video('gabri_video', '../assets/hub/gabri-optimized.mp4', 'loadeddata', false, true);
-this.load.video('raffa_video', '../assets/hub/raffa-optimized.mp4', 'loadeddata', false, true);
-this.load.video('pierri_video', '../assets/hub/pierri-optimized.mp4', 'loadeddata', false, true);
-this.load.video('morena_video', '../assets/hub/morena-optimized.mp4', 'loadeddata', false, true);
-this.load.video('scintu_video', '../assets/hub/scintu.mp4', 'loadeddata', false, true);
-this.load.video('vigliani_video', '../assets/hub/vigliani-optimized.mp4', 'loadeddata', false, true);
+  for (const [key, [video, still]] of Object.entries(STUDIO_VIDEO_ASSETS)) {
+    if (this.game.renderer.type === Phaser.WEBGL) this.load.video(key, `../assets/hub/${video}`, 'loadeddata', false, true);
+    else this.load.image(key, `../assets/hub/npc-stills/${still}`);
+  }
 }
 
 this.selectedSkin = selectedSkin;
@@ -802,7 +807,13 @@ catch (error) { failStudio(attempt, error); }
 }
 
 addStudioVideo(x, y, key, scale) {
-if (!this.cache.video.exists(key)) return this.add.zone(x, y);
+if (!this.cache.video.exists(key)) {
+  if (this.textures.exists(key)) {
+    // The fallback images are exported at half the original video resolution.
+    return this.add.image(x, y, key).setOrigin(0.5, 1).setScale(scale * 2).setDepth(10);
+  }
+  return this.add.zone(x, y);
+}
 const video = this.add.video(x, y, key).setOrigin(0.5, 1).setScale(scale).setDepth(10);
 if (video.setPipeline) video.setPipeline('GreenKey');
 video.play(true);
@@ -939,6 +950,7 @@ const camera = this.cameras.main;
 camera.setBounds(-worldWidth, 0, worldWidth * 3, vHeight);
 camera.startFollow(this.player, true, 0.1, 0.1);
 camera.on(Phaser.Cameras.Scene2D.Events.FOLLOW_UPDATE, () => {
+  if (this.isDialogueOpen) this.positionDialogueBubble();
   if (!this.infoBox.visible) return;
   const inset = this.infoBox.width / 2 + 8;
   const { x } = this.infoBox;
@@ -1155,7 +1167,18 @@ targetX = this.vigliani.x + VIGLIANI_TEXT_OFFSET_X;
 targetY = this.vigliani.y;
 }
 
-this.dialogueContainer.setPosition(targetX - 0, targetY - 210 - boxH / 2);
+this.dialogueAnchorX = targetX;
+this.dialogueContainer.setY(targetY - 210 - boxH / 2);
+this.positionDialogueBubble();
+}
+
+positionDialogueBubble() {
+  const { left, right, width } = this.cameras.main.worldView;
+  if (width <= 16) return;
+  const bubble = this.dialogueContainer;
+  bubble.setScale(Math.min(1, (width - 16) / bubble.width));
+  const inset = bubble.displayWidth / 2 + 8;
+  bubble.x = Phaser.Math.Clamp(this.dialogueAnchorX, left + inset, right - inset);
 }
 
 advanceDialogue() {
@@ -1251,11 +1274,20 @@ const label = this.add.text(0, -57, 'PREDIZIONE DEL GIORNO', {
 }).setOrigin(0.5);
 const copy = this.add.text(0, 29, prediction, {
   font: 'bold 16px monospace', color: '#17111f', align: 'center',
-  lineSpacing: 7, wordWrap: { width: 254 }
+  lineSpacing: 7, wordWrap: { width: 254, useAdvancedWrap: true }
 }).setOrigin(0.5);
 const closeBg = this.add.rectangle(0, 157, 250, 52, 0x17111f, 1)
   .setStrokeStyle(3, 0xff0055, 1)
   .setInteractive({ useHandCursor: true });
+const copyTop = label.y + label.height / 2 + 10;
+const copyBottom = closeBg.y - closeBg.height / 2 - 10;
+const availableCopyHeight = copyBottom - copyTop;
+if (copy.height > availableCopyHeight) copy.setLineSpacing(4);
+for (let fontSize = 15; copy.height > availableCopyHeight && fontSize >= 12; fontSize--) {
+  copy.setFontSize(fontSize);
+}
+copy.setScale(Math.min(1, availableCopyHeight / copy.height));
+copy.y = Phaser.Math.Clamp(copy.y, copyTop + copy.displayHeight / 2, copyBottom - copy.displayHeight / 2);
 const closeText = this.add.text(0, 157, 'CONSERVA IL CONSIGLIO', {
   font: '900 11px monospace', color: '#ffffff'
 }).setOrigin(0.5).setInteractive({ useHandCursor: true });
@@ -1954,33 +1986,67 @@ storyTab.parentElement.toggleAttribute('data-endless', unlocked);
 return unlocked;
 }
 
-window.addEventListener('arcade:statschange', () => {
-if (document.getElementById('leaderboard-modal').style.display !== 'flex') return;
-if (!updateLeaderboardTabs() && currentLBGameKey === 'feedbackInvadersEndless') {
-  switchLBTab('feedbackInvaders');
+function leaderboardViewer(gameKey) {
+  const user = window.ArcadeApi?.getUser();
+  return {
+    identity: user ? `${user.id}:${user.account}` : null,
+    score: user?.account ? Number(user.stats?.[gameKey]) || 0 : 0
+  };
 }
-});
 
-async function switchLBTab(gameKey) {
-if (!updateLeaderboardTabs() && gameKey === 'feedbackInvadersEndless') gameKey = 'feedbackInvaders';
-currentLBGameKey = gameKey;
-leaderboardRequest?.abort();
-const request = new AbortController();
-leaderboardRequest = request;
-
-document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.toggle('active', btn.id === 'tab-' + gameKey));
-
-const listEl = document.getElementById('lb-records-list');
-listEl.innerHTML = '<div class="leaderboard-row"><span class="player-name">Caricamento classifiche...</span></div>';
-try {
-  const { records, myRecord } = await ArcadeApi.request('leaderboard', { gameKey }, { signal: request.signal });
-  if (request.signal.aborted) return;
-  renderLeaderboard(listEl, records, myRecord);
-} catch (error) {
-  if (!request.signal.aborted) {
-    listEl.innerHTML = '<div class="leaderboard-row"><span class="player-name">Classifica non disponibile. Riprova tra poco.</span></div>';
+function refreshOpenLeaderboard() {
+  if (leaderboardModal.style.display !== 'flex') return;
+  const gameKey = currentLBGameKey;
+  if (!updateLeaderboardTabs() && gameKey === 'feedbackInvadersEndless') {
+    switchLBTab('feedbackInvaders');
+    return;
+  }
+  const viewer = leaderboardViewer(gameKey);
+  const previous = leaderboardRequest?.viewer;
+  if (previous?.identity !== viewer.identity || previous?.score !== viewer.score) {
+    switchLBTab(gameKey, { refresh: true });
   }
 }
+
+window.addEventListener('arcade:statschange', refreshOpenLeaderboard);
+window.addEventListener('arcade:sessionchange', refreshOpenLeaderboard);
+
+async function switchLBTab(gameKey, { refresh = false } = {}) {
+  if (!updateLeaderboardTabs() && gameKey === 'feedbackInvadersEndless') gameKey = 'feedbackInvaders';
+  refresh = refresh && gameKey === currentLBGameKey;
+  currentLBGameKey = gameKey;
+
+  const listEl = document.getElementById('lb-records-list');
+  const previous = leaderboardRequest;
+  const viewer = leaderboardViewer(gameKey);
+  const keepRows = refresh && previous?.viewer.identity === viewer.identity && previous.scrollTop === null;
+  const request = {
+    controller: new AbortController(),
+    viewer,
+    scrollTop: keepRows ? null : (refresh ? previous?.scrollTop ?? listEl.scrollTop : 0)
+  };
+  previous?.controller.abort();
+  leaderboardRequest = request;
+  const { signal } = request.controller;
+
+  leaderboardModal.querySelectorAll('.tab-btn').forEach(btn => btn.classList.toggle('active', btn.id === 'tab-' + gameKey));
+  if (!keepRows) {
+    listEl.innerHTML = '<div class="leaderboard-row"><span class="player-name">Caricamento classifiche...</span></div>';
+    listEl.scrollTop = 0;
+  }
+  try {
+    const { records, myRecord } = await ArcadeApi.request('leaderboard', { gameKey }, { signal });
+    if (signal.aborted) return;
+    const scrollTop = request.scrollTop ?? listEl.scrollTop;
+    renderLeaderboard(listEl, records, myRecord);
+    listEl.scrollTop = scrollTop;
+  } catch (error) {
+    if (!signal.aborted) {
+      listEl.innerHTML = '<div class="leaderboard-row"><span class="player-name">Classifica non disponibile. Riprova tra poco.</span></div>';
+    }
+  } finally {
+    request.scrollTop = null;
+  }
 }
 
 function renderLeaderboard(listEl, records, myRecord) {
@@ -2023,7 +2089,8 @@ profileModal.addEventListener('click', event => {
 });
 
 function closeLeaderboardModal() {
-  leaderboardRequest?.abort();
+  leaderboardRequest?.controller.abort();
+  leaderboardRequest = null;
   leaderboardModal.style.display = 'none';
   studioWrapper.inert = studioState !== 'ready';
   if (!studioWrapper.inert) leaderboardOpener?.focus({ preventScroll: true });
