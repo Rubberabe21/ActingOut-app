@@ -1,8 +1,8 @@
-const CACHE = 'acting-arcade-shell-v40';
+const CACHE = 'acting-arcade-shell-v42';
 const SHELL = [
-  './index.html', './landing/start.css?v=20261215c', './landing/logo-composite.js?v=20261211r', './landing/start.js?v=20261215d',
+  './index.html', './landing/start.css?v=20261215login2', './landing/logo-composite.js?v=20261211r', './landing/start.js?v=20261215login2',
   './hub/index.html', './hub/hub.css?v=20261211i', './hub/hub-flow.css?v=20261211v', './hub/hub-flow.js?v=20261211i',
-  './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261215load1',
+  './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261215remember1',
   './shared/css/studio-characters.css?v=20261211f', './shared/js/studio-characters.js?v=20261211i',
   './shared/js/score-manager.js?v=20261215load1', './manifest.json?v=20261211i',
   './assets/arcade-favicon-48.png', './assets/arcade-icon-180.png', './assets/hub/logo.webp', './assets/hub/sfondostart.webp',

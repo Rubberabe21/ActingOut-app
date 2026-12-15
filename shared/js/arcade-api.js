@@ -1,11 +1,13 @@
 const ArcadeApi = (() => {
   const endpoint = new URL('../../api/index.php', document.currentScript.src);
   const identityKey = 'arcade-session-identity';
+  const rememberedAccountKey = 'arcade-remembered-account';
   let user = null;
   let sessionRequest = null;
   let authRequest = null;
   let sessionVersion = 0;
   let refreshRequired = false;
+  let rememberedRestoreAfter = 0;
 
   const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -34,17 +36,21 @@ const ArcadeApi = (() => {
     const task = Promise.resolve(authRequest || sessionRequest).catch(() => {})
       .then(() => sendRequest(action, payload, options))
       .then(data => {
-        if (data.mergedGuestId && data.user) {
-          window.dispatchEvent(new CustomEvent('arcade:guestmerged', {
-            detail: { guestId: data.mergedGuestId, userId: data.user.id }
-          }));
-        }
+        announceGuestMerge(data);
+        if (action === 'logout') forgetRememberedAccount();
         setUser(data.user);
         return data;
       })
       .finally(() => { if (authRequest === task) authRequest = null; });
     authRequest = task;
     return task;
+  }
+
+  function announceGuestMerge(data) {
+    if (!data.mergedGuestId || !data.user) return;
+    window.dispatchEvent(new CustomEvent('arcade:guestmerged', {
+      detail: { guestId: data.mergedGuestId, userId: data.user.id }
+    }));
   }
 
   async function sendRequest(action, payload, options = {}) {
@@ -118,6 +124,51 @@ const ArcadeApi = (() => {
     catch { return null; }
   }
 
+  function getRememberedAccount() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(rememberedAccountKey));
+      const email = typeof stored?.email === 'string' ? stored.email.trim().toLowerCase() : '';
+      if (!email || email.length > 180) return null;
+      return { id: typeof stored.id === 'string' ? stored.id : '', email };
+    } catch { return null; }
+  }
+
+  function rememberAccount(nextUser) {
+    if (!nextUser?.account || typeof nextUser.email !== 'string') return;
+    const email = nextUser.email.trim().toLowerCase();
+    if (!email) return;
+    try {
+      localStorage.setItem(rememberedAccountKey, JSON.stringify({ id: nextUser.id, email }));
+    } catch { /* The server cookie remains the primary session credential. */ }
+  }
+
+  function forgetRememberedAccount() {
+    rememberedRestoreAfter = 0;
+    try { localStorage.removeItem(rememberedAccountKey); }
+    catch { /* Nothing else is required for an explicit server logout. */ }
+  }
+
+  async function restoreRememberedAccount(nextUser) {
+    if (nextUser?.account || Date.now() < rememberedRestoreAfter) return nextUser;
+    const remembered = getRememberedAccount();
+    if (!remembered) return nextUser;
+
+    try {
+      const data = await sendRequest('login', { email: remembered.email }, { timeoutMs: 15000 });
+      rememberedRestoreAfter = 0;
+      announceGuestMerge(data);
+      return data.user?.account ? data.user : nextUser;
+    } catch (error) {
+      if (error?.code === 'INVALID_CREDENTIALS') {
+        forgetRememberedAccount();
+      } else {
+        rememberedRestoreAfter = Date.now() + Math.max(error?.retryAfterMs || 0, 5000);
+        console.warn('Ripristino automatico dell’account non riuscito:', error);
+      }
+      return nextUser;
+    }
+  }
+
   function setUser(nextUser, { fromSession = false } = {}) {
     const previous = user;
     user = nextUser;
@@ -130,6 +181,7 @@ const ArcadeApi = (() => {
       if (user) localStorage.setItem(identityKey, JSON.stringify({ id: user.id, account: user.account }));
       else localStorage.removeItem(identityKey);
     } catch { /* Session cookies still work when local storage is unavailable. */ }
+    rememberAccount(user);
     if (changed) {
       window.dispatchEvent(new CustomEvent('arcade:sessionchange', { detail: { user } }));
     } else if (previous?.stats !== user?.stats) {
@@ -160,10 +212,11 @@ const ArcadeApi = (() => {
       const version = sessionVersion;
       const statsAtStart = user?.stats;
       sessionRequest = requestSession()
-        .then(result => {
+        .then(async result => {
           if (version !== sessionVersion) return user;
           refreshRequired = false;
-          let nextUser = result.user;
+          let nextUser = await restoreRememberedAccount(result.user);
+          if (version !== sessionVersion) return user;
           if (user?.id === nextUser?.id && user?.stats && user.stats !== statsAtStart && nextUser.stats) {
             nextUser = { ...nextUser, stats: mergeConcurrentStats(user.stats, nextUser.stats) };
           }
@@ -180,7 +233,7 @@ const ArcadeApi = (() => {
   }
 
   window.addEventListener('storage', event => {
-    if (event.key === identityKey) invalidateSession();
+    if (event.key === identityKey || event.key === rememberedAccountKey) invalidateSession();
   });
 
   function createEventId() {
@@ -188,7 +241,15 @@ const ArcadeApi = (() => {
       byte => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  return { request, getSession, getUser: () => user, setUser, getLastKnownUserId, createEventId };
+  return {
+    request,
+    getSession,
+    getUser: () => user,
+    setUser,
+    getLastKnownUserId,
+    getRememberedEmail: () => getRememberedAccount()?.email || '',
+    createEventId
+  };
 })();
 
 window.ArcadeApi = ArcadeApi;

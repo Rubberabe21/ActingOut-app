@@ -4,6 +4,8 @@ const norm = value => String(value || '').trim().toLocaleLowerCase('it');
 const landingRelease = new URL(document.currentScript.src).searchParams.get('v');
 let pos = 0;
 let promptEvent;
+let landingSessionReady = false;
+let landingActionPending = false;
 
 const landingLogo = $('landing-logo');
 const logoIntro = $('logo-intro');
@@ -144,7 +146,10 @@ function landingStorage(area, method, ...values) {
 async function checkLandingSession(options) {
   try { await window.ArcadeApi?.getSession(options); }
   catch (error) { console.warn('Sessione non disponibile:', error); }
-  renderLanding();
+  finally {
+    landingSessionReady = true;
+    renderLanding();
+  }
 }
 
 function account() {
@@ -166,9 +171,11 @@ function enterHub(character) {
 }
 
 function renderLanding() {
-  const signedIn = account();
-  $('explore').textContent = signedIn ? 'CONTINUA' : 'INIZIA';
-  $('access').textContent = signedIn ? 'ESCI' : 'ACCEDI';
+  const signedIn = landingSessionReady && account();
+  $('explore').textContent = landingSessionReady ? (signedIn ? 'CONTINUA' : 'INIZIA') : 'ATTENDI…';
+  $('access').textContent = landingSessionReady ? (signedIn ? 'ESCI' : 'ACCEDI') : 'ATTENDI…';
+  $('explore').disabled = !landingSessionReady || landingActionPending;
+  $('access').disabled = !landingSessionReady || landingActionPending;
 }
 
 function drawCharacter() {
@@ -185,11 +192,10 @@ function moveCharacter(direction) {
 }
 
 $('explore').onclick = async () => {
-  const button = $('explore');
-  button.disabled = true;
-  button.textContent = 'ATTENDI…';
+  landingActionPending = true;
+  renderLanding();
   await landingSession;
-  button.disabled = false;
+  landingActionPending = false;
   renderLanding();
   if (account()) {
     enterHub();
@@ -231,22 +237,88 @@ $('characters').addEventListener('keydown', event => {
   }
 });
 
-function closeLogin() {
-  $('login').hidden = true;
-  $('landing').inert = false;
-  $('access').focus();
+const loginDialog = $('login');
+const loginEmail = $('login-email');
+let loginViewportBaseline = 0;
+let loginViewportFrame = 0;
+
+function syncLoginViewport(keepFieldVisible = false) {
+  loginViewportFrame = 0;
+  if (loginDialog.hidden) return;
+
+  const viewport = window.visualViewport;
+  const height = Math.max(1, Math.round(viewport?.height || window.innerHeight));
+  const offsetTop = Math.max(0, Math.round(viewport?.offsetTop || 0));
+  loginViewportBaseline = Math.max(loginViewportBaseline, height);
+  loginDialog.style.setProperty('--login-vv-height', `${height}px`);
+  loginDialog.style.setProperty('--login-vv-top', `${offsetTop}px`);
+
+  const keyboardOpen = document.activeElement === loginEmail && loginViewportBaseline - height > 100;
+  loginDialog.classList.toggle('keyboard-open', keyboardOpen);
+  if (keyboardOpen && keepFieldVisible) {
+    loginEmail.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }
 }
 
+function queueLoginViewport(keepFieldVisible = false) {
+  cancelAnimationFrame(loginViewportFrame);
+  loginViewportFrame = requestAnimationFrame(() => syncLoginViewport(keepFieldVisible));
+}
+
+function openLogin() {
+  $('login-error').textContent = '';
+  const rememberedEmail = window.ArcadeApi?.getRememberedEmail?.();
+  if (!loginEmail.value && rememberedEmail) loginEmail.value = rememberedEmail;
+  loginDialog.hidden = false;
+  $('landing').inert = true;
+  const viewport = window.visualViewport;
+  loginViewportBaseline = Math.max(window.innerHeight, viewport?.height || 0);
+  syncLoginViewport();
+  requestAnimationFrame(() => {
+    loginEmail.focus({ preventScroll: true });
+    queueLoginViewport(true);
+  });
+}
+
+function closeLogin() {
+  if (loginDialog.hidden) return;
+  cancelAnimationFrame(loginViewportFrame);
+  loginViewportFrame = 0;
+  loginEmail.blur();
+  loginDialog.hidden = true;
+  loginDialog.classList.remove('keyboard-open');
+  loginDialog.style.removeProperty('--login-vv-height');
+  loginDialog.style.removeProperty('--login-vv-top');
+  loginViewportBaseline = 0;
+  $('landing').inert = false;
+  $('access').focus({ preventScroll: true });
+}
+
+window.visualViewport?.addEventListener('resize', () => queueLoginViewport(true));
+window.visualViewport?.addEventListener('scroll', () => queueLoginViewport(true));
+window.addEventListener('resize', () => queueLoginViewport(true));
+loginEmail.addEventListener('focus', () => queueLoginViewport(true));
+loginEmail.addEventListener('blur', () => queueLoginViewport());
+
 $('access').onclick = async () => {
-  const button = $('access');
-  button.disabled = true;
+  // Preserve the action the player actually saw: an ACCEDI tap made while the
+  // session is loading must never turn into ESCI after the session resolves.
+  const logoutRequested = landingSessionReady && account();
+  landingActionPending = true;
+  renderLanding();
   await landingSession;
+  if (!logoutRequested) {
+    landingActionPending = false;
+    renderLanding();
+    if (account()) {
+      return;
+    }
+    openLogin();
+    return;
+  }
   if (!account()) {
-    button.disabled = false;
-    $('login-error').textContent = '';
-    $('login').hidden = false;
-    $('landing').inert = true;
-    $('login-email').focus();
+    landingActionPending = false;
+    renderLanding();
     return;
   }
   try {
@@ -258,16 +330,18 @@ $('access').onclick = async () => {
   } catch (error) {
     window.alert(error.message);
   } finally {
-    button.disabled = false;
+    landingActionPending = false;
+    renderLanding();
   }
 };
 $('login-x').onclick = closeLogin;
-$('login').addEventListener('keydown', event => {
+loginDialog.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeLogin();
 });
 $('login-form').onsubmit = async event => {
   event.preventDefault();
-  const email = norm($('login-email').value), button = event.submitter;
+  const email = norm($('login-email').value);
+  const button = event.submitter || $('login-form').querySelector('.login-submit');
   button.disabled = true;
   $('login-error').textContent = '';
   try {
@@ -279,6 +353,7 @@ $('login-form').onsubmit = async event => {
     enterHub();
   } catch (error) {
     $('login-error').textContent = error.message;
+    queueLoginViewport(true);
   } finally {
     button.disabled = false;
   }

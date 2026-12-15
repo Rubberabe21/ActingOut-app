@@ -1,0 +1,6 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on [OR]
+  RewriteCond %{HTTP_HOST} !^arcade\.actingout\.it$ [NC]
+  RewriteRule ^ https://arcade.actingout.it%{REQUEST_URI} [R=308,L,NE]
+</IfModule>

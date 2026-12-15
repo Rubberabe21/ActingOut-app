@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC_FILES = ('index.html', 'manifest.json', 'sw.js')
+PUBLIC_FILES = ('.htaccess', 'index.html', 'manifest.json', 'sw.js')
 PUBLIC_DIRECTORIES = ('api', 'assets', 'games', 'hub', 'landing', 'shared')
 HISTORICAL_SDK = Path('shared/js/supabase-client.js')
 NODE_ROOT = Path('server/realtime')

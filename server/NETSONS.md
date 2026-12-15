@@ -1,6 +1,6 @@
 # Pubblicazione su Netsons
 
-La document root di `arcade.actingout.it` è `/home/actingou/arcade.actingout.it`. Pubblica `index.html`, `manifest.json`, `sw.js` e le cartelle `api/`, `assets/`, `games/`, `hub/`, `landing/` e `shared/`. La vecchia libreria `shared/js/supabase-client.js` serve alle pagine storiche e va esclusa. Le cartelle `legacy/`, `supabase/`, `server/`, `tools/` e i file Git restano fuori dalla pubblicazione.
+La document root di `arcade.actingout.it` è `/home/actingou/arcade.actingout.it`. Pubblica `.htaccess`, `index.html`, `manifest.json`, `sw.js` e le cartelle `api/`, `assets/`, `games/`, `hub/`, `landing/` e `shared/`. Il file `.htaccess` reindirizza con `308` HTTP e `www` verso `https://arcade.actingout.it`, mantenendo cookie e API sulla stessa origine. La vecchia libreria `shared/js/supabase-client.js` serve alle pagine storiche e va esclusa. Le cartelle `legacy/`, `supabase/`, `server/`, `tools/` e i file Git restano fuori dalla pubblicazione.
 
 Per generare gli archivi dalla radice del progetto, esegui `python3 tools/package-netsons.py ../netsons-release`. Estrai l’archivio `Public` nella document root e l’archivio `Node` in `/home/actingou/arcade-realtime`. L’archivio `Server` contiene anche lo schema e gli strumenti di configurazione.
 
