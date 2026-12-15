@@ -7,6 +7,24 @@ const ArcadeApi = (() => {
   let sessionVersion = 0;
   let refreshRequired = false;
 
+  const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+  function retryAfterMilliseconds(response) {
+    const value = response.headers.get('Retry-After');
+    if (!value) return 0;
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+    const date = Date.parse(value);
+    return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
+  }
+
+  function retryAfterCopy(milliseconds) {
+    const seconds = Math.max(1, Math.ceil(milliseconds / 1000));
+    if (seconds < 60) return `Riprova tra ${seconds} secondi.`;
+    const minutes = Math.ceil(seconds / 60);
+    return `Riprova tra circa ${minutes} ${minutes === 1 ? 'minuto' : 'minuti'}.`;
+  }
+
   function request(action, payload = {}, options) {
     if (action !== 'login' && action !== 'register' && action !== 'logout') {
       return sendRequest(action, payload, options);
@@ -29,14 +47,20 @@ const ArcadeApi = (() => {
     return task;
   }
 
-  async function sendRequest(action, payload, { signal, timeoutMs = 8000 } = {}) {
+  async function sendRequest(action, payload, options = {}) {
+    const { signal } = options;
+    const timeoutMs = options.timeoutMs ?? (action === 'login' || action === 'register' ? 15000 : 8000);
     const url = new URL(endpoint);
     url.searchParams.set('action', action);
     const controller = new AbortController();
     const abort = () => controller.abort();
     if (signal?.aborted) abort();
     else signal?.addEventListener('abort', abort, { once: true });
-    const timeout = setTimeout(abort, timeoutMs);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
     try {
       const response = await fetch(url, {
@@ -51,16 +75,41 @@ const ArcadeApi = (() => {
       if (!response.ok || !data || typeof data !== 'object') {
         const detail = data?.error;
         const message = (typeof detail === 'string' ? detail : detail?.message) || data?.message;
-        const error = new Error(message || 'Arcade non disponibile. Riprova tra poco.');
+        const retryAfterMs = response.status === 429 ? retryAfterMilliseconds(response) : 0;
+        let errorMessage = message || 'Arcade non disponibile. Riprova tra poco.';
+        if (retryAfterMs) {
+          errorMessage = errorMessage.replace(/\s*Riprova tra poco\.?$/i, '');
+          errorMessage += ` ${retryAfterCopy(retryAfterMs)}`;
+        }
+        const error = new Error(errorMessage);
         if (!response.ok) error.status = response.status;
         error.code = detail?.code || data?.code;
+        if (retryAfterMs) error.retryAfterMs = retryAfterMs;
         if (error.code === 'SESSION_REQUIRED' || error.code === 'IDENTITY_CHANGED') invalidateSession();
         throw error;
       }
       return data;
+    } catch (error) {
+      if (timedOut && error?.name === 'AbortError') {
+        const timeoutError = new Error('Il server sta rispondendo lentamente. Riprova tra poco.');
+        timeoutError.code = 'REQUEST_TIMEOUT';
+        throw timeoutError;
+      }
+      throw error;
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', abort);
+    }
+  }
+
+  async function requestSession() {
+    try {
+      return await sendRequest('session');
+    } catch (error) {
+      const retryable = error?.code === 'REQUEST_TIMEOUT' || !error?.status || error.status >= 500;
+      if (!retryable || error?.name === 'AbortError') throw error;
+      await wait(750 + Math.random() * 1500);
+      return sendRequest('session');
     }
   }
 
@@ -110,7 +159,7 @@ const ArcadeApi = (() => {
     if (!sessionRequest) {
       const version = sessionVersion;
       const statsAtStart = user?.stats;
-      sessionRequest = request('session')
+      sessionRequest = requestSession()
         .then(result => {
           if (version !== sessionVersion) return user;
           refreshRequired = false;

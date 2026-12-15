@@ -122,7 +122,7 @@ function writeCookie(string $token, int $expires): void
 function createGuestSession(PDO $db, ?array $oldSession = null): array
 {
     if ($oldSession === null) {
-        throttle($db, 'guest:' . remoteAddress(), 120);
+        throttle($db, 'guest:' . remoteAddress(), 300);
     }
     [$user, $cookie] = transaction($db, static function () use ($db, $oldSession): array {
         if ($oldSession !== null) {
@@ -214,10 +214,11 @@ function profileConflict(PDOException $error): never
 
 function registerAccount(PDO $db, ?array $session, array $body): array
 {
-    throttle($db, 'register:' . remoteAddress(), 40);
     $email = emailInput($body['email'] ?? null);
     $username = usernameInput($body['username'] ?? null);
     $person = personalDetails($body);
+    throttle($db, 'register:' . remoteAddress(), 120);
+    throttle($db, 'register-email:' . $email, 12);
 
     try {
         [$user, $cookie] = transaction($db, static function () use ($db, $session, $body, $email, $username, $person): array {
@@ -247,7 +248,7 @@ function registerAccount(PDO $db, ?array $session, array $body): array
 function logIn(PDO $db, ?array $session, array $body): array
 {
     $email = emailInput($body['email'] ?? null);
-    throttle($db, 'login-ip:' . remoteAddress(), 80);
+    throttle($db, 'login-ip:' . remoteAddress(), 240);
     throttle($db, 'login-email:' . $email, 12);
 
     [$user, $cookie, $mergedGuestId] = transaction($db, static function () use ($db, $session, $email): array {

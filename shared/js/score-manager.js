@@ -14,6 +14,7 @@ const ArcadeScoreManager = (() => {
   let flushTask;
   let flushRequested = false;
   let announcedPendingOwner;
+  let retryAttempt = 0;
 
   function toSafeInteger(value) {
     const parsed = Number.parseInt(value, 10);
@@ -120,12 +121,17 @@ const ArcadeScoreManager = (() => {
       : 'Punteggio in attesa. Verrà inviato al ritorno della connessione.');
   }
 
-  function scheduleRetry() {
+  function scheduleRetry(error) {
     if (retryTimer || navigator.onLine === false) return;
+    const exponentialDelay = Math.min(120000, 5000 * (2 ** Math.min(retryAttempt, 5)));
+    const serverDelay = Number.isFinite(error?.retryAfterMs) ? Math.min(error.retryAfterMs, 600000) : 0;
+    const baseDelay = Math.max(exponentialDelay, serverDelay);
+    const jitter = Math.floor(Math.random() * Math.min(5000, Math.max(1000, baseDelay)));
+    retryAttempt++;
     retryTimer = setTimeout(() => {
       retryTimer = null;
       void flushPendingScores();
-    }, 15000);
+    }, baseDelay + jitter);
   }
 
   function updateStats(update) {
@@ -142,7 +148,7 @@ const ArcadeScoreManager = (() => {
   function submit(payload) {
     if (submissions.has(payload.eventId)) return submissions.get(payload.eventId);
     const request = { ...payload, expectedUserId: ownerOf(payload.expectedUserId) };
-    const task = ArcadeApi.request('score', request, { timeoutMs: 3000 })
+    const task = ArcadeApi.request('score', request, { timeoutMs: 8000 })
       .then(update => {
         const stats = update?.user?.stats;
         if (update?.acceptedEventId !== request.eventId || update?.user?.id !== request.expectedUserId ||
@@ -166,7 +172,10 @@ const ArcadeScoreManager = (() => {
   async function flushActiveScores() {
     const activeId = ArcadeApi.getUser()?.id;
     const scores = activeId ? pendingFor(activeId) : [];
-    if (!scores.length) return;
+    if (!scores.length) {
+      retryAttempt = 0;
+      return;
+    }
     if (navigator.onLine === false) {
       announcePending(activeId);
       return;
@@ -178,7 +187,7 @@ const ArcadeScoreManager = (() => {
       } catch (error) {
         if (retryable(error)) {
           announcePending(activeId);
-          scheduleRetry();
+          scheduleRetry(error);
           return;
         }
         notify('Punteggio rifiutato dal server.');
@@ -189,6 +198,7 @@ const ArcadeScoreManager = (() => {
       announcedPendingOwner = null;
       notify('Punteggio sincronizzato.');
     }
+    if (ArcadeApi.getUser()?.id === activeId && pendingFor(activeId).length === 0) retryAttempt = 0;
   }
 
   function flushPendingScores() {
@@ -215,6 +225,7 @@ const ArcadeScoreManager = (() => {
     if (!GAME_KEYS.includes(gameKey)) throw new Error('Chiave gioco non valida');
     if (typeof eventId !== 'string' || !eventIdPattern.test(eventId)) throw new Error('Identificatore del punteggio non valido.');
     try {
+      let retryError;
       const ownerId = await run.owner;
       if (!ownerId) throw new Error('Sessione non disponibile.');
       const payload = {
@@ -231,12 +242,13 @@ const ArcadeScoreManager = (() => {
           return await submit(payload);
         } catch (error) {
           if (!stored || !retryable(error)) throw error;
+          retryError = error;
         }
       } else if (!stored) {
         throw new Error('Salvataggio in attesa non disponibile.');
       }
       announcePending(ownerId);
-      scheduleRetry();
+      scheduleRetry(retryError);
       return { pending: true };
     } catch (error) {
       notify('Impossibile salvare il punteggio. Riprova.');

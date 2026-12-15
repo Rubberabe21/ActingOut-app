@@ -1,10 +1,10 @@
-const CACHE = 'acting-arcade-shell-v39';
+const CACHE = 'acting-arcade-shell-v40';
 const SHELL = [
-  './index.html', './landing/start.css?v=20261215c', './landing/logo-composite.js?v=20261211r', './landing/start.js?v=20261215c',
+  './index.html', './landing/start.css?v=20261215c', './landing/logo-composite.js?v=20261211r', './landing/start.js?v=20261215d',
   './hub/index.html', './hub/hub.css?v=20261211i', './hub/hub-flow.css?v=20261211v', './hub/hub-flow.js?v=20261211i',
-  './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261210qa',
+  './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261215load1',
   './shared/css/studio-characters.css?v=20261211f', './shared/js/studio-characters.js?v=20261211i',
-  './shared/js/score-manager.js?v=20261210qa', './manifest.json?v=20261211i',
+  './shared/js/score-manager.js?v=20261215load1', './manifest.json?v=20261211i',
   './assets/arcade-favicon-48.png', './assets/arcade-icon-180.png', './assets/hub/logo.webp', './assets/hub/sfondostart.webp',
   './assets/hub/characters/front/tommi.webp', './assets/hub/characters/walk/tommi.webp'
 ];
