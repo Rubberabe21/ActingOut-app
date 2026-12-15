@@ -1,6 +1,6 @@
-const CACHE = 'acting-arcade-shell-v36';
+const CACHE = 'acting-arcade-shell-v37';
 const SHELL = [
-  './index.html', './landing/start.css?v=20261215a', './landing/logo-composite.js?v=20261211r', './landing/start.js?v=20261211v',
+  './index.html', './landing/start.css?v=20261215b', './landing/logo-composite.js?v=20261211r', './landing/start.js?v=20261215b',
   './hub/index.html', './hub/hub.css?v=20261211i', './hub/hub-flow.css?v=20261211v', './hub/hub-flow.js?v=20261211i',
   './shared/css/arcade-ui.css?v=20261209', './shared/js/arcade-api.js?v=20261210qa',
   './shared/css/studio-characters.css?v=20261211f', './shared/js/studio-characters.js?v=20261211i',
@@ -27,6 +27,21 @@ self.addEventListener('activate', event => {
       await cache.delete(new URL('hub/' + file, self.registration.scope), { ignoreSearch: true });
     }
     await self.clients.claim();
+  })());
+});
+
+self.addEventListener('message', event => {
+  if (event.data?.type !== 'ARCADE_REFRESH_SHELL') return;
+  const reply = event.ports?.[0];
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(CACHE);
+      const freshShell = SHELL.map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' }));
+      await cache.addAll(freshShell);
+      reply?.postMessage({ ok: true, cache: CACHE });
+    } catch {
+      reply?.postMessage({ ok: false });
+    }
   })());
 });
 

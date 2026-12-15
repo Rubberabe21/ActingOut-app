@@ -10,6 +10,7 @@ const logoIntro = $('logo-intro');
 const logoFrame = $('logo-frame');
 const logoVideo = logoFrame && logoIntro instanceof HTMLVideoElement ? logoIntro : null;
 const logoPlayButton = $('logo-play');
+const updateAppButton = $('app-update');
 const videoFrameCallbacks = Boolean(logoVideo?.requestVideoFrameCallback && logoVideo?.cancelVideoFrameCallback);
 let logoPageShown = false;
 let logoPlayed = false;
@@ -333,8 +334,94 @@ addEventListener('appinstalled', () => {
   openInstallButton.hidden = true;
   closeInstall();
 });
+
+let updateLabelTimer;
+function restoreUpdateLabel(delay = 2200) {
+  clearTimeout(updateLabelTimer);
+  updateLabelTimer = setTimeout(() => {
+    updateAppButton.disabled = false;
+    updateAppButton.textContent = 'AGGIORNA APP';
+  }, delay);
+}
+
+function waitForWorkerActivation(registration, timeoutMs = 8000) {
+  const worker = registration.installing || registration.waiting;
+  if (!worker || worker.state === 'activated') return Promise.resolve();
+  return new Promise(resolve => {
+    const timeout = setTimeout(finish, timeoutMs);
+    function finish() {
+      clearTimeout(timeout);
+      worker.removeEventListener('statechange', checkState);
+      resolve();
+    }
+    function checkState() {
+      if (worker.state === 'activated' || worker.state === 'redundant') finish();
+    }
+    worker.addEventListener('statechange', checkState);
+    checkState();
+  });
+}
+
+function refreshAppShell(worker, timeoutMs = 12000) {
+  if (!worker) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const channel = new MessageChannel();
+    const timeout = setTimeout(() => reject(new Error('Aggiornamento cache scaduto.')), timeoutMs);
+    channel.port1.onmessage = event => {
+      clearTimeout(timeout);
+      if (event.data?.ok) resolve();
+      else reject(new Error('Aggiornamento cache non completato.'));
+    };
+    worker.postMessage({ type: 'ARCADE_REFRESH_SHELL' }, [channel.port2]);
+  });
+}
+
+updateAppButton.onclick = async () => {
+  if (updateAppButton.disabled) return;
+  clearTimeout(updateLabelTimer);
+
+  if (!navigator.onLine) {
+    updateAppButton.disabled = true;
+    updateAppButton.textContent = 'NESSUNA CONNESSIONE';
+    restoreUpdateLabel();
+    return;
+  }
+
+  updateAppButton.disabled = true;
+  updateAppButton.textContent = 'AGGIORNAMENTO…';
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const registration = await navigator.serviceWorker.getRegistration()
+        || await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      await registration.update();
+      await waitForWorkerActivation(registration);
+      try {
+        await refreshAppShell(registration.active || navigator.serviceWorker.controller);
+      } catch (error) {
+        console.warn('Aggiornamento completo della cache non riuscito, uso il ricaricamento diretto:', error);
+      }
+    }
+
+    await fetch(location.href, { cache: 'reload', credentials: 'same-origin' });
+    const target = new URL(location.href);
+    target.searchParams.set('app-update', Date.now().toString());
+    target.hash = '';
+    location.replace(target.href);
+  } catch (error) {
+    console.warn('Aggiornamento app non riuscito:', error);
+    updateAppButton.textContent = 'RIPROVA';
+    restoreUpdateLabel();
+  }
+};
+
 if ('serviceWorker' in navigator) {
-  addEventListener('load', () => navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {}));
+  addEventListener('load', async () => {
+    try {
+      const registration = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      if (navigator.onLine) await registration.update();
+    } catch { /* L'app resta utilizzabile anche senza service worker. */ }
+  });
 }
 renderLanding();
 let landingSession = checkLandingSession();
