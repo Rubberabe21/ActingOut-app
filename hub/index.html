@@ -1056,6 +1056,16 @@ this.isDialogueOpen = false;
 this.dialogueIndex = 0;
 this.activeSpeaker = null;
 this.npcLines = [];
+this.dialogueLineBags = new Map();
+this.lastDialogueLines = new Map();
+
+try {
+const savedState = JSON.parse(studioSessionPrefs.get('arcade_hub_dialogue_state') || '{}');
+this.dialogueLineBags = new Map(Object.entries(savedState.bags || {}).filter(([, bag]) => Array.isArray(bag)));
+this.lastDialogueLines = new Map(Object.entries(savedState.last || {}).filter(([, line]) => typeof line === 'string'));
+} catch {
+studioSessionPrefs.remove('arcade_hub_dialogue_state');
+}
 }
 
 drawSpeechBubble(width, height) {
@@ -1073,60 +1083,155 @@ this.dialogueBg.fillPath();
 this.dialogueBg.strokePath();
 }
 
+pickDialogueLine(speakerKey, lines) {
+let bag = (this.dialogueLineBags.get(speakerKey) || []).filter(line => lines.includes(line));
+
+if (bag.length === 0) {
+bag = Phaser.Utils.Array.Shuffle([...lines]);
+const lastLine = this.lastDialogueLines.get(speakerKey);
+
+// pop() estrae dall'ultima posizione: evita la ripetizione tra due cicli.
+if (bag.length > 1 && bag[bag.length - 1] === lastLine) {
+[bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+}
+
+this.dialogueLineBags.set(speakerKey, bag);
+}
+
+const line = bag.pop();
+this.dialogueLineBags.set(speakerKey, bag);
+this.lastDialogueLines.set(speakerKey, line);
+studioSessionPrefs.set('arcade_hub_dialogue_state', JSON.stringify({
+bags: Object.fromEntries(this.dialogueLineBags),
+last: Object.fromEntries(this.lastDialogueLines)
+}));
+return line;
+}
+
 startDialogue(speakerKey) {
 this.infoBox.setVisible(false);
 this.isDialogueOpen = true;
 this.dialogueIndex = 0;
 this.activeSpeaker = speakerKey;
 
-const greeting = Phaser.Math.RND.pick(["Hey", "Ehi", "Ciao"]);
+const greeting = this.pickDialogueLine(`greeting:${speakerKey}`, ["Hey", "Ehi", "Ciao"]);
 const line1 = `${greeting} ${this.playerName}!`;
 
 if (speakerKey === 'gabri') {
-this.npcLines = [line1, Phaser.Math.RND.pick([
+this.npcLines = [line1, this.pickDialogueLine(speakerKey, [
 "Sto cercando di capire perché questa maschera continua a muoversi da sola…",
 "Un secondo… devo solo sistemare due keyframe e poi faccio partire il render.",
 "Sto provando una cosa con le espressioni… se esplode After Effects, facciamo finta di niente.",
-"Sto rifacendo questa animazione per la terza volta. Adesso dovrebbe essere quella giusta."
+"Sto rifacendo questa animazione per la terza volta. Adesso dovrebbe essere quella giusta.",
+"Ho chiamato il file “DEFINITIVO”. After Effects ha riso e si è chiuso.",
+"Questa maschera segue il volto. Tranne quando il volto si muove.",
+"Il render è al novantanove per cento. Da ieri.",
+"Ho spostato un keyframe di un fotogramma. Adesso è cinema.",
+"Le espressioni danno errore, ma con grande personalità.",
+"Avevo tre livelli. Adesso sono quarantadue. Non facciamo domande.",
+"L’animazione è fluida. Il mio computer, molto meno.",
+"Ho precomposto la precomp della precomp. Credo di vivere lì dentro.",
+"Manca solo una piccola correzione: rifare tutto.",
+"Se questo render parte, non tocco più niente. Almeno per cinque minuti."
 ])];
 } else if (speakerKey === 'pierri') {
-this.npcLines = [line1, Phaser.Math.RND.pick([
+this.npcLines = [line1, this.pickDialogueLine(speakerKey, [
 "Sto sistemando il video per Bretto… mi hanno appena chiesto di farlo partire esattamente quando cambia la slide.",
 "Sto passando questa cosa da Premiere a PowerPoint. Non chiedermi perché, ormai è diventata una procedura.",
 "Sto preparando le grafiche per l’evento di Bretto. Mi manca solo capire quale versione è quella definitiva.",
-"Sto facendo una prova della presentazione… video, audio, slide, tutto insieme. Incrociamo le dita."
+"Sto facendo una prova della presentazione… video, audio, slide, tutto insieme. Incrociamo le dita.",
+"Bretto ha cambiato una slide. Naturalmente era quella collegata a tutto.",
+"PowerPoint ha compresso il video. Adesso anche Bretto è in bassa risoluzione.",
+"La presentazione si chiama “FINALE”. Il numero dodici è sottinteso.",
+"Ho sincronizzato perfettamente video e slide. Poi qualcuno ha premuto spazio.",
+"La prova tecnica è andata benissimo: abbiamo scoperto tutto quello che non funziona.",
+"Bretto vuole il logo più grande. Ancora un po’ e presenterà direttamente lui.",
+"Ho esportato in ogni formato conosciuto. Il computer dell’evento ne inventerà uno nuovo.",
+"Il video parte al clic. Quale clic, però, è materia di fede.",
+"Manca solo l’ultima modifica. È la quarta ultima modifica di oggi.",
+"Audio, video e slide sono pronti. Ora devono solo accettare di lavorare insieme."
 ])];
 } else if (speakerKey === 'morena') {
-this.npcLines = [line1, Phaser.Math.RND.pick([
+this.npcLines = [line1, this.pickDialogueLine(speakerKey, [
 "Sto riguardando questa sequenza per la decima volta… ormai conosco le pause dell’intervistato meglio delle mie.",
 "Aspetta, sto cercando quel momento preciso in cui tutto cambia. So che è da qualche parte in queste due ore di girato.",
-"Oggi sono in modalità Premiere assoluta: taglia, ascolta, sposta… e poi ricomincia da capo."
+"Oggi sono in modalità Premiere assoluta: taglia, ascolta, sposta… e poi ricomincia da capo.",
+"Ho tolto tutte le pause dall’intervista. Adesso l’intervistato sembra un rapper.",
+"La risposta perfetta c’era. Era nascosta sotto un colpo di tosse.",
+"Questa intervista dura quaranta minuti. La versione breve dura trentanove e cinquanta.",
+"Ho fatto un taglio invisibile. Lo vedo soltanto io, quindi lo rifaccio.",
+"La timeline ha così tante tracce che il progetto ormai ha un seminterrato.",
+"Premiere ha salvato automaticamente. È il suo modo per farsi perdonare in anticipo.",
+"Sto cercando una reazione spontanea tra le diciassette reazioni rifatte.",
+"L’intervistato ha detto “sarò breve”. Era l’inizio di una trilogia.",
+"Ho trovato il ritmo giusto. Poi qualcuno ha chiesto di aggiungere altri tre minuti.",
+"Il montaggio è praticamente finito: mancano solo tutte le modifiche."
 ])];
 } else if (speakerKey === 'raffa') {
-this.npcLines = [line1, Phaser.Math.RND.pick([
+this.npcLines = [line1, this.pickDialogueLine(speakerKey, [
 "Sto cercando il microfono che avevo messo qui… o forse era nell’altra scatola.",
 "Non far caso al casino, sto cercando una batteria. Era sicuramente da queste parti.",
 "Sto controllando se abbiamo ancora questo adattatore. Aspetta… forse ce l’ho già in tasca.",
-"Sto preparando la roba per un giro di riprese. Mi manca solo capire dove ho messo metà dell’attrezzatura."
+"Sto preparando la roba per un giro di riprese. Mi manca solo capire dove ho messo metà dell’attrezzatura.",
+"Mi hanno detto che sarà una ripresa veloce. Ho previsto anche la cena.",
+"Il brief era chiarissimo. Poi è arrivato il brief aggiornato.",
+"Sul set procede tutto secondo i piani. Non necessariamente i nostri.",
+"Il cliente la vuole spontanea, ma identica alla prova precedente.",
+"Abbiamo appena fatto l’ultima ripresa. Adesso iniziamo con le altre ultime.",
+"La location è perfetta, se ignoriamo il traffico, il trapano e quella campana.",
+"Il programma diceva di iniziare alle otto. La realtà non ha ricevuto la mail.",
+"Era venuta benissimo. Per sicurezza la rifacciamo finché non viene peggio.",
+"Non abbiamo cambiato programma: è il programma che sta cambiando noi.",
+"Doveva essere un’inquadratura semplice. È sempre così che comincia."
 ])];
 } else if (speakerKey === 'scintu') {
-this.npcLines = [line1, Phaser.Math.RND.pick([
+this.npcLines = [line1, this.pickDialogueLine(speakerKey, [
 "Sto settando la C70 prima di uscire… devo ancora controllare esposizione e bilanciamento del bianco.",
 "Aspetta, sto cambiando lente. Voglio fare una prova prima di portarla sul set.",
 "Sto controllando tutti i settaggi della C70. Se poi qualcosa non funziona, almeno non sarà colpa della macchina.",
-"Un attimo che finisco di preparare la camera… batteria, scheda, ottica e siamo pronti a girare."
+"Un attimo che finisco di preparare la camera… batteria, scheda, ottica e siamo pronti a girare.",
+"La C70 è pronta. Adesso devo diventarlo anch’io.",
+"Ho fatto il bilanciamento del bianco. Il sole, però, non collabora con la produzione.",
+"Sto scegliendo la lente giusta. Finora sono tutte giuste in modi incompatibili.",
+"L’esposizione è perfetta. Nessuno faccia movimenti bruschi al cielo.",
+"La batteria segna cento per cento. Troppa sicurezza, non mi fido.",
+"Il fuoco è precisissimo. Basta che il soggetto smetta di avere profondità.",
+"La funzione che cerco è sicuramente nel menu. In quale menu è un’altra produzione.",
+"Abbiamo fatto un test veloce. Naturalmente era la ripresa migliore.",
+"Le zebre dicono che va bene. È la prima volta che prendo ordini da delle zebre.",
+"La scheda registra, la camera gira e nessuno ha ancora chiesto lo slow motion. Ottimo inizio."
 ])];
 } else if (speakerKey === 'vigliani') {
-this.npcLines = [line1, Phaser.Math.RND.pick([
+this.npcLines = [line1, this.pickDialogueLine(speakerKey, [
 "Il cliente ha detto: “Fallo più caldo”. Ora sto cercando di capire se parla del video o della temperatura ambiente.",
 "Il mio lavoro è semplice: passo otto ore a spostare una rotella di tre millimetri e a dire “così è meglio”.",
-"Ho appena trovato il colore perfetto. Peccato che il monitor del cliente lo veda completamente diverso."
+"Ho appena trovato il colore perfetto. Peccato che il monitor del cliente lo veda completamente diverso.",
+"Sto leggendo che il colore è una percezione. Quindi questo libro potrebbe essere grigio e io innocente.",
+"Sono al capitolo sul bianco perfetto. È molto lungo: evidentemente non l’hanno ancora trovato.",
+"Questo libro distingue quattrocento tipi di rosso. Dopo il terzo, io li chiamo tutti “urgente”.",
+"Dice che l’occhio si adatta alla luce. Il mio si è adattato a chiudersi.",
+"A pagina ottantadue spiega il contrasto simultaneo. A pagina ottantatré sembra già pentito.",
+"Ho scoperto che il nero assoluto non esiste. Come le consegne tranquille.",
+"Questo diagramma ha più colori di quanti ne abbia mai chiesti un cliente. E ne chiede parecchi.",
+"Mi ero seduto per rilassarmi. Adesso sto giudicando la temperatura colore della lampada.",
+"Il capitolo si chiama “armonia cromatica”. È la cosa meno litigiosa di tutto lo studio.",
+"Quando finisco questo libro vedrò colori che prima non vedevo. Ottimo: più cose di cui lamentarmi."
 ])];
 } else {
-this.npcLines = [line1, Phaser.Math.RND.pick([
+this.npcLines = [line1, this.pickDialogueLine(speakerKey, [
 "Sto sistemando un po’ di materiale d’archivio. Tu intanto puoi dare un’occhiata ai quattro cabinati più avanti.",
 "Sto cercando di dare un senso a sei ore di girato. Tu invece puoi provare a fare un record nei quattro giochi.",
-"Qui io ho ancora parecchio da montare. Tu invece puoi andare ai quattro cabinati e vedere fin dove riesci ad arrivare in classifica."
+"Qui io ho ancora parecchio da montare. Tu invece puoi andare ai quattro cabinati e vedere fin dove riesci ad arrivare in classifica.",
+"Hai visto il video? Quello che gioca sono io. Quello che perde è il gioco.",
+"Doveva essere un video di prova. È diventato un documentario sul mio record.",
+"La camera era pronta a riprendermi. La classifica, invece, non era pronta per niente.",
+"Mi hanno chiesto di rifare il livello per un’altra inquadratura. Ho rifatto anche il record.",
+"Nel montaggio hanno tagliato pochissimo: una partita perfetta non ha scene da scartare.",
+"Pensavano servissero più ciak. Al gioco ne è bastato uno per arrendersi.",
+"Se vuoi capire come si gioca, guarda il video. Se vuoi battermi, guarda un film di fantascienza.",
+"Il video dura poco perché vinco in fretta. È una scelta narrativa.",
+"Hanno premuto REC e mi hanno detto “vai”. Da lì la classifica ha smesso di essere democratica.",
+"Nel video hanno tolto i pezzi troppo umilianti. Per il cabinato, naturalmente."
 ])];
 }
 
