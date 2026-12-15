@@ -11,6 +11,7 @@ const logoFrame = $('logo-frame');
 const logoVideo = logoFrame && logoIntro instanceof HTMLVideoElement ? logoIntro : null;
 const logoPlayButton = $('logo-play');
 const updateAppButton = $('app-update');
+const updateAppCopy = $('app-update-copy');
 const videoFrameCallbacks = Boolean(logoVideo?.requestVideoFrameCallback && logoVideo?.cancelVideoFrameCallback);
 let logoPageShown = false;
 let logoPlayed = false;
@@ -376,6 +377,13 @@ function refreshAppShell(worker, timeoutMs = 12000) {
   });
 }
 
+const updateReleaseKey = 'arcade_app_updated_release';
+const currentUpdateRelease = landingRelease || 'current';
+const updateSuccessCopy = 'Tutto aggiornato. I pixel sono freschi di giornata.';
+if (landingStorage('localStorage', 'getItem', updateReleaseKey) === currentUpdateRelease) {
+  updateAppCopy.textContent = updateSuccessCopy;
+}
+
 updateAppButton.onclick = async () => {
   if (updateAppButton.disabled) return;
   clearTimeout(updateLabelTimer);
@@ -404,6 +412,8 @@ updateAppButton.onclick = async () => {
     }
 
     await fetch(location.href, { cache: 'reload', credentials: 'same-origin' });
+    landingStorage('localStorage', 'setItem', updateReleaseKey, currentUpdateRelease);
+    updateAppCopy.textContent = updateSuccessCopy;
     const target = new URL(location.href);
     target.searchParams.set('app-update', Date.now().toString());
     target.hash = '';
