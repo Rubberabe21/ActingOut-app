@@ -53,7 +53,7 @@ const ArcadeApi = (() => {
     }));
   }
 
-  async function sendRequest(action, payload, options = {}) {
+  async function sendRequest(action, payload = {}, options = {}) {
     const { signal } = options;
     const timeoutMs = options.timeoutMs ?? (action === 'login' || action === 'register' ? 15000 : 8000);
     const url = new URL(endpoint);
@@ -148,24 +148,52 @@ const ArcadeApi = (() => {
     catch { /* Nothing else is required for an explicit server logout. */ }
   }
 
+  function rememberedLoginPayload(remembered) {
+    const payload = { email: remembered.email };
+    if (/^[0-9a-f]{32}$/i.test(remembered.id)) payload.rememberedUserId = remembered.id;
+    return payload;
+  }
+
+  function handleRememberedRestoreError(error) {
+    if (error?.code === 'INVALID_CREDENTIALS') {
+      forgetRememberedAccount();
+    } else {
+      rememberedRestoreAfter = Date.now() + Math.max(error?.retryAfterMs || 0, 5000);
+    }
+  }
+
   async function restoreRememberedAccount(nextUser) {
     if (nextUser?.account || Date.now() < rememberedRestoreAfter) return nextUser;
     const remembered = getRememberedAccount();
     if (!remembered) return nextUser;
 
     try {
-      const data = await sendRequest('login', { email: remembered.email }, { timeoutMs: 15000 });
+      const data = await sendRequest('login', rememberedLoginPayload(remembered), { timeoutMs: 15000 });
       rememberedRestoreAfter = 0;
       announceGuestMerge(data);
       return data.user?.account ? data.user : nextUser;
     } catch (error) {
-      if (error?.code === 'INVALID_CREDENTIALS') {
-        forgetRememberedAccount();
-      } else {
-        rememberedRestoreAfter = Date.now() + Math.max(error?.retryAfterMs || 0, 5000);
+      handleRememberedRestoreError(error);
+      if (error?.code !== 'INVALID_CREDENTIALS') {
         console.warn('Ripristino automatico dell’account non riuscito:', error);
       }
       return nextUser;
+    }
+  }
+
+  async function resumeRememberedAccount() {
+    if (user?.account) return user;
+    const remembered = getRememberedAccount();
+    if (!remembered) return user;
+
+    try {
+      const data = await request('login', rememberedLoginPayload(remembered), { timeoutMs: 15000 });
+      if (!data.user?.account) throw new Error('Accesso non disponibile. Riprova tra poco.');
+      rememberedRestoreAfter = 0;
+      return data.user;
+    } catch (error) {
+      handleRememberedRestoreError(error);
+      throw error;
     }
   }
 
@@ -248,6 +276,7 @@ const ArcadeApi = (() => {
     setUser,
     getLastKnownUserId,
     getRememberedEmail: () => getRememberedAccount()?.email || '',
+    resumeRememberedAccount,
     createEventId
   };
 })();

@@ -158,6 +158,17 @@ function emailInput(mixed $value): string
     return $email;
 }
 
+function rememberedUserIdInput(mixed $value): ?string
+{
+    if ($value === null) {
+        return null;
+    }
+    if (!is_string($value) || !preg_match('/\A[0-9a-f]{32}\z/i', $value)) {
+        invalidInput('Dispositivo ricordato non valido.');
+    }
+    return strtolower($value);
+}
+
 function usernameInput(mixed $value): string
 {
     return textInput($value, 18, 'Inserisci un nome di massimo 18 caratteri.', true);
@@ -248,12 +259,18 @@ function registerAccount(PDO $db, ?array $session, array $body): array
 function logIn(PDO $db, ?array $session, array $body): array
 {
     $email = emailInput($body['email'] ?? null);
-    throttle($db, 'login-ip:' . remoteAddress(), 240);
-    throttle($db, 'login-email:' . $email, 12);
+    $rememberedUserId = rememberedUserIdInput($body['rememberedUserId'] ?? null);
+    if ($rememberedUserId === null) {
+        throttle($db, 'login-ip:' . remoteAddress(), 240);
+        throttle($db, 'login-email:' . $email, 12);
+    } else {
+        throttle($db, 'login-restore-ip:' . remoteAddress(), 240);
+        throttle($db, 'login-restore-user:' . $rememberedUserId, 60);
+    }
 
-    [$user, $cookie, $mergedGuestId] = transaction($db, static function () use ($db, $session, $email): array {
+    [$user, $cookie, $mergedGuestId] = transaction($db, static function () use ($db, $session, $email, $rememberedUserId): array {
         $user = query($db, 'SELECT * FROM arcade_users WHERE email = ? FOR UPDATE', [$email])->fetch();
-        if (!$user) {
+        if (!$user || ($rememberedUserId !== null && !hash_equals($user['id'], $rememberedUserId))) {
             throw new ApiError(401, 'INVALID_CREDENTIALS', 'Nessun account associato a questa email.');
         }
         $mergedGuestId = null;

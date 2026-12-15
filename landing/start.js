@@ -156,6 +156,14 @@ function account() {
   return window.ArcadeApi?.getUser()?.account === true;
 }
 
+function rememberedAccount() {
+  return Boolean(window.ArcadeApi?.getRememberedEmail?.());
+}
+
+function returningAccount() {
+  return account() || rememberedAccount();
+}
+
 function scene(id, focusId) {
   document.querySelectorAll('.screen').forEach(element => element.classList.toggle('active', element.id === id));
   if (id === 'landing') playLandingLogo();
@@ -171,9 +179,9 @@ function enterHub(character) {
 }
 
 function renderLanding() {
-  const signedIn = landingSessionReady && account();
-  $('explore').textContent = landingSessionReady ? (signedIn ? 'CONTINUA' : 'INIZIA') : 'ATTENDI…';
-  $('access').textContent = landingSessionReady ? (signedIn ? 'ESCI' : 'ACCEDI') : 'ATTENDI…';
+  const returning = landingSessionReady && returningAccount();
+  $('explore').textContent = landingSessionReady ? (returning ? 'CONTINUA' : 'INIZIA') : 'ATTENDI…';
+  $('access').textContent = landingSessionReady ? (returning ? 'ESCI' : 'ACCEDI') : 'ATTENDI…';
   $('explore').disabled = !landingSessionReady || landingActionPending;
   $('access').disabled = !landingSessionReady || landingActionPending;
 }
@@ -192,13 +200,23 @@ function moveCharacter(direction) {
 }
 
 $('explore').onclick = async () => {
+  const resumeRequested = landingSessionReady && returningAccount();
   landingActionPending = true;
   renderLanding();
   await landingSession;
+
+  let resumeError;
+  if (!account() && resumeRequested) {
+    try { await window.ArcadeApi?.resumeRememberedAccount?.(); }
+    catch (error) { resumeError = error; }
+  }
+
   landingActionPending = false;
   renderLanding();
   if (account()) {
     enterHub();
+  } else if (resumeRequested) {
+    openLogin(resumeError?.message || 'Accesso non disponibile. Riprova tra poco.');
   } else {
     const saved = window.ArcadeApi?.getUser()?.character || landingStorage('localStorage', 'getItem', 'arcade_hub_character');
     pos = Math.max(0, chars.findIndex(character => character.file === saved));
@@ -265,8 +283,8 @@ function queueLoginViewport(keepFieldVisible = false) {
   loginViewportFrame = requestAnimationFrame(() => syncLoginViewport(keepFieldVisible));
 }
 
-function openLogin() {
-  $('login-error').textContent = '';
+function openLogin(errorMessage = '') {
+  $('login-error').textContent = errorMessage;
   const rememberedEmail = window.ArcadeApi?.getRememberedEmail?.();
   if (!loginEmail.value && rememberedEmail) loginEmail.value = rememberedEmail;
   loginDialog.hidden = false;
@@ -303,7 +321,7 @@ loginEmail.addEventListener('blur', () => queueLoginViewport());
 $('access').onclick = async () => {
   // Preserve the action the player actually saw: an ACCEDI tap made while the
   // session is loading must never turn into ESCI after the session resolves.
-  const logoutRequested = landingSessionReady && account();
+  const logoutRequested = landingSessionReady && returningAccount();
   landingActionPending = true;
   renderLanding();
   await landingSession;
@@ -316,7 +334,7 @@ $('access').onclick = async () => {
     openLogin();
     return;
   }
-  if (!account()) {
+  if (!returningAccount()) {
     landingActionPending = false;
     renderLanding();
     return;
