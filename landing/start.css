@@ -20,6 +20,12 @@
   gap: 5px;
   pointer-events: none;
 }
+.landing-update-copy {
+  margin: 0;
+  color: rgb(255 255 255 / 78%);
+  font: 700 10px/1.2 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+  text-align: center;
+}
 .landing-update {
   min-height: 32px;
   padding: 3px 10px;
