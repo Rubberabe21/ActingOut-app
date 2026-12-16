@@ -256,6 +256,7 @@ $('characters').addEventListener('keydown', event => {
 });
 
 const loginDialog = $('login');
+const loginForm = $('login-form');
 const loginEmail = $('login-email');
 let loginViewportBaseline = 0;
 let loginViewportFrame = 0;
@@ -274,7 +275,13 @@ function syncLoginViewport(keepFieldVisible = false) {
   const keyboardOpen = document.activeElement === loginEmail && loginViewportBaseline - height > 100;
   loginDialog.classList.toggle('keyboard-open', keyboardOpen);
   if (keyboardOpen && keepFieldVisible) {
-    loginEmail.scrollIntoView({ block: 'center', inline: 'nearest' });
+    // Keep keyboard-induced scrolling inside the form, away from the page viewport.
+    const formTop = loginForm.getBoundingClientRect().top + loginForm.clientTop;
+    const field = loginEmail.getBoundingClientRect();
+    const top = formTop + 8;
+    const bottom = formTop + loginForm.clientHeight - 8;
+    if (field.top < top) loginForm.scrollTop += field.top - top;
+    else if (field.bottom > bottom) loginForm.scrollTop += field.bottom - bottom;
   }
 }
 
@@ -288,6 +295,8 @@ function openLogin(errorMessage = '') {
   const rememberedEmail = window.ArcadeApi?.getRememberedEmail?.();
   if (!loginEmail.value && rememberedEmail) loginEmail.value = rememberedEmail;
   loginDialog.hidden = false;
+  loginDialog.scrollTop = 0;
+  loginForm.scrollTop = 0;
   $('landing').inert = true;
   const viewport = window.visualViewport;
   loginViewportBaseline = Math.max(window.innerHeight, viewport?.height || 0);
@@ -356,10 +365,10 @@ $('login-x').onclick = closeLogin;
 loginDialog.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeLogin();
 });
-$('login-form').onsubmit = async event => {
+loginForm.onsubmit = async event => {
   event.preventDefault();
   const email = norm($('login-email').value);
-  const button = event.submitter || $('login-form').querySelector('.login-submit');
+  const button = event.submitter || loginForm.querySelector('.login-submit');
   button.disabled = true;
   $('login-error').textContent = '';
   try {

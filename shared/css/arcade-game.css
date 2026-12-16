@@ -19,8 +19,6 @@ html {
 }
 
 body {
-  position: fixed;
-  inset: 0;
   width: 100%;
   height: 100%;
   margin: 0;
@@ -29,17 +27,16 @@ body {
   overscroll-behavior: none;
   display: flex;
   justify-content: center;
-  align-items: center;
+  align-items: flex-start;
 }
 
 #game-wrapper,
 #wrapper {
-  position: fixed;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Keep the canvas and touch controls in the same layout on iOS resume. */
+  position: relative;
   width: 100vw;
   height: 100svh;
+  flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;

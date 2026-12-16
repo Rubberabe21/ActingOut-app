@@ -11,8 +11,8 @@
 <link rel="preload" as="image" href="assets/copertina.webp" type="image/webp" fetchpriority="high">
 <script defer src="../../shared/vendor/phaser/phaser.min.js"></script>
 
-<link rel="stylesheet" href="../../shared/css/arcade-game.css?v=20261211i">
-<link rel="stylesheet" href="game.css?v=20261211l">
+<link rel="stylesheet" href="../../shared/css/arcade-game.css?v=20261216touch1">
+<link rel="stylesheet" href="game.css?v=20261216touch1">
 <link rel="stylesheet" href="../../shared/css/arcade-ui.css?v=20261207">
 </head>
 <body>
@@ -166,7 +166,9 @@
 
     function resetJoystick(event) {
       if (event && event.pointerId !== activePointerId) return;
+      const pointerId = activePointerId;
       activePointerId = null;
+      if (pointerId !== null && zone.hasPointerCapture(pointerId)) zone.releasePointerCapture(pointerId);
       input.x = 0;
       input.y = 0;
       knob.style.transform = 'translate(-50%, -50%)';
@@ -182,6 +184,7 @@
     });
     zone.addEventListener('pointerup', resetJoystick);
     zone.addEventListener('pointercancel', resetJoystick);
+    zone.addEventListener('lostpointercapture', resetJoystick);
 
     const runButton = document.getElementById('btnRun');
     const setRunning = running => {
@@ -189,7 +192,8 @@
       runButton.classList.toggle('active', running);
     };
     runButton.addEventListener('pointerdown', event => { event.preventDefault(); setRunning(true); });
-    ['pointerup', 'pointercancel', 'pointerout'].forEach(name => runButton.addEventListener(name, () => setRunning(false)));
+    ['pointerup', 'pointercancel', 'pointerout', 'lostpointercapture']
+      .forEach(name => runButton.addEventListener(name, () => setRunning(false)));
     const action = name => window.dispatchEvent(new CustomEvent('pixelpunch-action', { detail: name }));
     const pauseOnFocusLoss = () => {
       resetJoystick();
@@ -197,6 +201,7 @@
       action('focus-loss');
     };
     window.addEventListener('blur', pauseOnFocusLoss);
+    window.addEventListener('pagehide', pauseOnFocusLoss);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) pauseOnFocusLoss();
     });
@@ -263,6 +268,6 @@
 </script>
 
 <!-- CARICA IL NUOVO MOTORE ISOLATO MODIFICATO -->
-<script defer src="game.js?v=20261211v"></script>
+<script defer src="game.js?v=20261216touch1"></script>
 </body>
 </html>

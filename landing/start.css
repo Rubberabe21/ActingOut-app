@@ -413,13 +413,15 @@ button:focus-visible, input:focus-visible { outline: 3px solid #fff600; outline-
 }
 
 #login.keyboard-open {
+  --login-top-padding: max(8px, env(safe-area-inset-top, 0px));
+  --login-bottom-padding: max(8px, env(safe-area-inset-bottom, 0px));
   align-items: flex-start;
-  padding-top: max(8px, env(safe-area-inset-top, 0px));
-  padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  padding-top: var(--login-top-padding);
+  padding-bottom: var(--login-bottom-padding);
 }
 
 #login.keyboard-open .login-card {
-  max-height: calc(var(--login-vv-height, 100dvh) - 16px);
+  max-height: calc(var(--login-vv-height, 100dvh) - var(--login-top-padding) - var(--login-bottom-padding));
   margin-block: 0;
 }
 

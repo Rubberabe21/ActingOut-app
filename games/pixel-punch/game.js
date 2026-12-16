@@ -2432,6 +2432,49 @@
     }
   }
 
+  function bindCanvasInputBounds(game) {
+    const { canvas, scale } = game;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    let frame = 0;
+
+    function syncBounds() {
+      if (document.hidden) return;
+      // Refresh Phaser's input mapping without resizing or restarting the scene.
+      scale.updateBounds();
+      const { width, height } = scale.canvasBounds;
+      if (width > 0 && height > 0) {
+        scale.displayScale.set(scale.baseSize.width / width, scale.baseSize.height / height);
+      }
+    }
+
+    function syncAfterLayout() {
+      if (document.hidden || frame) return;
+      frame = requestAnimationFrame(() => {
+        syncBounds();
+        // Safari may finish restoring the viewport a frame after it shows the page.
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          syncBounds();
+        });
+      });
+    }
+
+    for (const event of ['focus', 'pageshow', 'resize']) window.addEventListener(event, syncAfterLayout, { signal });
+    document.addEventListener('visibilitychange', syncAfterLayout, { signal });
+    window.visualViewport?.addEventListener('resize', syncAfterLayout, { signal });
+    window.visualViewport?.addEventListener('scroll', syncAfterLayout, { signal });
+    // The first tap can arrive before the restored viewport emits a resize event.
+    for (const event of ['touchstart', 'mousedown']) {
+      canvas.addEventListener(event, syncBounds, { capture: true, passive: true, signal });
+    }
+    game.events.once(Phaser.Core.Events.DESTROY, () => {
+      listeners.abort();
+      cancelAnimationFrame(frame);
+    });
+    syncAfterLayout();
+  }
+
   const config = {
     type: Phaser.AUTO,
     parent: 'pixel-punch-v2',
@@ -2440,12 +2483,13 @@
     backgroundColor: '#080412',
     pixelArt: true,
     roundPixels: true,
-    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: W, height: MENU_H },
+    scale: { mode: Phaser.Scale.FIT, width: W, height: MENU_H },
     physics: {
       default: 'arcade',
       arcade: { gravity: { y: 0 }, debug: false }
     },
     input: { activePointers: 4 },
+    callbacks: { postBoot: bindCanvasInputBounds },
     scene: [SelectScene, ScenarioIntroScene, PowerShopScene, EnemyBriefingScene, GameScene]
   };
 

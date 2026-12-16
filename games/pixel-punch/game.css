@@ -164,14 +164,12 @@ html, body {
 
 #pixel-punch-v2 canvas {
   position: absolute;
-  top: 50%;
-  left: 50%;
+  inset: 0;
   display: block;
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  margin: 0 !important;
-  transform: translate(-50%, -50%);
+  margin: auto;
   box-shadow: 0 0 0 1px var(--punch-line);
   border-radius: 3px;
   background: var(--punch-ink);
