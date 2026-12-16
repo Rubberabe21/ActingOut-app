@@ -1398,10 +1398,13 @@
       if (this.vipAura?.active) {
         if (!this.isPowerActive('vip')) { this.vipAura.destroy(); this.vipAura = null; }
         else {
+          const { x, y, displayHeight } = this.player;
+          const centerY = y - displayHeight / 2;
+          const radius = displayHeight * 0.46;
           const pulse = 0.16 + (Math.sin(time / 90) + 1) * 0.08;
-          this.vipAura.clear().fillStyle(0xffea00, pulse).fillCircle(this.player.x, this.player.y - 48, 48 * ENTITY_SIZE_MULTIPLIER);
-          this.vipAura.lineStyle(4, 0xffffff, 0.75).strokeCircle(this.player.x, this.player.y - 48, 48 * ENTITY_SIZE_MULTIPLIER);
-          this.vipAura.setDepth(Math.round(this.player.y) - 2);
+          this.vipAura.clear().fillStyle(0xffea00, pulse).fillCircle(x, centerY, radius);
+          this.vipAura.lineStyle(4, 0xffffff, 0.75).strokeCircle(x, centerY, radius);
+          this.vipAura.setDepth(Math.round(y) - 2);
         }
       }
 
