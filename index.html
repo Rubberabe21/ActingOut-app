@@ -1,5 +1,5 @@
 <!doctype html><html lang="it" class="arcade-artwork" style="--arcade-edge-color: #08090c"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><title>Acting Arcade</title><link rel="icon" type="image/png" sizes="48x48" href="assets/arcade-favicon-48.png"><link rel="apple-touch-icon" sizes="180x180" href="assets/arcade-icon-180.png"><link rel="manifest" href="manifest.json?v=20261211i"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#08090c"><link rel="stylesheet" href="landing/start.css?v=20261216touch1"><script src="shared/js/arcade-api.js?v=20261215remember2"></script>
+<meta name="theme-color" content="#08090c"><link rel="stylesheet" href="landing/start.css?v=20261216footer1"><script src="shared/js/arcade-api.js?v=20261215remember2"></script>
 <script src="shared/js/score-manager.js?v=20261215load1"></script><script src="shared/js/studio-characters.js?v=20261211i"></script><link rel="stylesheet" href="shared/css/arcade-ui.css?v=20261209"><link rel="stylesheet" href="shared/css/studio-characters.css?v=20261211f">
 <noscript><style>#landing-logo[data-intro-pending] { opacity: 1; }</style></noscript>
 </head><body>
@@ -17,9 +17,12 @@
     <button id="install-open" class="text-action" type="button" hidden>Installa</button>
   </div>
   <footer class="landing-footer">
-    <p id="app-update-copy" class="landing-update-copy">L’app è aggiornata all’ultima versione?</p>
-    <button id="app-update" class="landing-update" type="button">AGGIORNA APP</button>
-    <p class="landing-copyright">Copyright ActingOut. All rights reserved.</p>
+    <div class="landing-footer-actions">
+      <button id="app-update" class="landing-update" type="button">AGGIORNA APP</button>
+      <a class="landing-site" href="https://www.actingout.it/" target="_blank" rel="noopener">actingout.it <span aria-hidden="true">↗</span></a>
+    </div>
+    <p id="app-update-copy" class="landing-update-copy" role="status"></p>
+    <p class="landing-copyright">© ActingOut · All rights reserved.</p>
   </footer>
 </section>
 <section id="characters" class="screen" aria-labelledby="character-picker-title">
@@ -45,4 +48,4 @@
 </section>
 <div id="install" class="overlay" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="install-title" aria-describedby="install-copy"><button id="install-x" class="close" type="button" aria-label="Chiudi istruzioni di installazione">×</button><h2 id="install-title">PORTA ACTING ARCADE<br>NELLA TUA HOME</h2><p id="install-copy"></p><button id="install-btn" class="primary" type="button" hidden>INSTALLA APP</button></div></div>
 <div id="login" class="overlay" hidden><form id="login-form" class="modal login-card" role="dialog" aria-modal="true" aria-labelledby="login-title" aria-describedby="login-copy"><button type="button" id="login-x" class="login-close" aria-label="Chiudi accesso">×</button><p class="login-kicker">PLAYER ACCOUNT // ACTING ARCADE</p><h2 id="login-title">BENTORNATO</h2><p id="login-copy" class="login-copy">Inserisci la mail del tuo profilo per ritrovare personaggio, punteggi e progressi.</p><div class="login-field"><label for="login-email">EMAIL ACCOUNT</label><input id="login-email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" enterkeyhint="go" spellcheck="false" required></div><p id="login-error" class="login-error" role="status" aria-live="polite"></p><button class="login-submit" type="submit"><span>ENTRA NELL’ARCADE</span><span aria-hidden="true">→</span></button><p class="login-note">Da questo dispositivo il tuo accesso verrà ricordato automaticamente.</p></form></div></main>
-<script src="landing/logo-composite.js?v=20261211r"></script><script src="landing/start.js?v=20261216touch1"></script></body></html>
+<script src="landing/logo-composite.js?v=20261211r"></script><script src="landing/start.js?v=20261216footer1"></script></body></html>
