@@ -874,11 +874,6 @@ function captureAutosaveCheckpoint() {
 
 function restoreAutosaveCheckpoint() {
   if (!autosaveCheckpoint) return false;
-  // Subtracting the row from the scroll count identifies the same track after scrolling.
-  const savedTrack = autosaveCheckpoint.totalLanesGenerated - autosaveCheckpoint.gy;
-  const currentTrack = totalLanesGenerated - player.gy;
-  if (savedTrack > currentTrack) return false;
-
   score = autosaveCheckpoint.score;
   currentLevel = autosaveCheckpoint.currentLevel;
   maxReachedLevel = autosaveCheckpoint.maxReachedLevel;
@@ -924,11 +919,14 @@ function checkCollisions() {
 }
 
 function safeRespawnRow() {
-  // Higher row indices are behind the player, toward the bottom of the screen.
-  for (let r = player.gy; r < activeLanes.length; r++) {
+  const firstSearchRow = Math.min(player.gy, ROWS - 2, panicModeActive ? voidGy - 2 : ROWS - 2);
+  for (let r = firstSearchRow; r >= 1; r--) {
     if (activeLanes[r]?.type === 'SAFE') return r;
   }
-  return player.gy;
+  for (let r = ROWS - 2; r >= 1; r--) {
+    if (activeLanes[r]?.type === 'SAFE') return r;
+  }
+  return ROWS - 2;
 }
 
 function finishRun(completed) {
