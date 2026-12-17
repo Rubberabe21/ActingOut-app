@@ -477,15 +477,20 @@ function startPanicWave() {
   playSound('alarm');
 }
 
-function chooseSafeLanePickup() {
+function chooseSafeLanePickup(isInitialSetup) {
   const roll = Math.random();
+  let type;
   if (roll < SAFE_PICKUP_CHANCE) {
-    return PICKUP_POOL[Math.floor(Math.random() * PICKUP_POOL.length)];
+    type = PICKUP_POOL[Math.floor(Math.random() * PICKUP_POOL.length)];
+  } else if (roll < SAFE_PICKUP_CHANCE + EXTRA_RECOVERY_CHANCE) {
+    type = Math.random() < 0.5 ? PICKUP_TYPES.AUTO_SAVE : PICKUP_TYPES.EXTRA_LIFE;
+  } else {
+    return null;
   }
-  if (roll < SAFE_PICKUP_CHANCE + EXTRA_RECOVERY_CHANCE) {
-    return Math.random() < 0.5 ? PICKUP_TYPES.AUTO_SAVE : PICKUP_TYPES.EXTRA_LIFE;
-  }
-  return null;
+
+  // Halve recovery pickups from both pools on the opening board.
+  const isRecovery = type === PICKUP_TYPES.AUTO_SAVE || type === PICKUP_TYPES.EXTRA_LIFE;
+  return isInitialSetup && isRecovery && Math.random() < 0.5 ? null : type;
 }
 
 function createNewLane(isInitialSetup = false, r = 0) {
@@ -542,7 +547,7 @@ function createNewLane(isInitialSetup = false, r = 0) {
       }
     } while (x < CANVAS_W + CELL_SIZE * 2);
   } else {
-    const type = chooseSafeLanePickup();
+    const type = chooseSafeLanePickup(isInitialSetup);
     if (type) laneObj.pickups.push({ gx: Math.floor(Math.random() * (COLS - 3)) + 2, type });
   }
 
