@@ -1,24 +1,10 @@
 const ArcadeGameShell = (() => {
   const modalOpeners = new WeakMap();
   const trappedModals = new WeakSet();
-  const firstSignupKey = 'arcade_first_game_signup_seen';
-  const signupStorage = ['localStorage', 'sessionStorage'];
-  let firstSignupStarted = false;
-  let firstSignupSeen = false;
-  let signupOnExit = false;
 
   function finishBoot() {
     document.getElementById('arcade-boot')?.remove();
-    const api = window.ArcadeApi;
-    if (!api || firstSignupStarted) return;
-    firstSignupStarted = true;
-
-    if (hasSeenFirstSignup() || api.getRememberedEmail?.()) {
-      markSignupShownThisVisit();
-      return;
-    }
-    window.addEventListener('arcade:sessionchange', () => offerFirstGameSignup(api.getUser()));
-    api.getSession().then(offerFirstGameSignup, () => { /* Wait for a confirmed guest session. */ });
+    rememberGameVisit();
   }
 
   function renderAudioOptions(musicButton, sfxButton) {
@@ -95,96 +81,20 @@ const ArcadeGameShell = (() => {
   }
 
   function navigateToHub() {
-    if (signupOnExit) rememberSignupChoice('requested');
-    window.location.href = '../../hub/index.html';
+    const visitStored = rememberGameVisit();
+    window.location.href = visitStored ? '../../hub/index.html' : '../../hub/index.html?rientro=gioco';
   }
 
-  function isGuest() {
-    return !ArcadeApi.getUser()?.account;
-  }
-
-  function rememberSignupChoice(value) {
-    try { sessionStorage.setItem('arcade_signup_after_game', value); }
-    catch { /* The game can still be replayed when storage is disabled. */ }
-  }
-
-  function hasSeenFirstSignup() {
-    return firstSignupSeen || signupStorage.some(area => {
-      try { return window[area].getItem(firstSignupKey) === '1'; }
-      catch { return false; }
-    });
-  }
-
-  function markSignupShownThisVisit() {
+  function rememberGameVisit() {
     try {
-      if (sessionStorage.getItem('arcade_signup_after_game') !== 'requested') rememberSignupChoice('shown');
-    } catch { /* Storage is optional for the invitation itself. */ }
-  }
-
-  function offerFirstGameSignup(user) {
-    const previous = document.getElementById('arcade-first-game-signup');
-    if (user?.account === true) {
-      previous?.remove();
-      signupOnExit = false;
-      return;
+      sessionStorage.setItem('arcade_game_pending', 'true');
+      return true;
+    } catch {
+      return false;
     }
-    if (window.ArcadeApi.getRememberedEmail?.()) {
-      previous?.remove();
-      signupOnExit = false;
-      markSignupShownThisVisit();
-      return;
-    }
-    if (user?.account !== false || previous || document.getElementById('arcade-end-actions')) return;
-    if (hasSeenFirstSignup()) {
-      markSignupShownThisVisit();
-      return;
-    }
-
-    const notice = document.createElement('aside');
-    notice.id = 'arcade-first-game-signup';
-    notice.setAttribute('aria-labelledby', 'arcade-first-game-signup-title');
-    notice.innerHTML = `
-      <h2 id="arcade-first-game-signup-title">Entra in classifica</h2>
-      <p>Crea un account per ritrovare i tuoi punteggi e progressi.</p>
-      <div class="arcade-first-signup-actions">
-        <button type="button" data-action="signup">CREA ACCOUNT</button>
-        <button type="button" data-action="dismiss">GIOCA COME OSPITE</button>
-      </div>`;
-    const exitButton = document.getElementById('btnExitTop');
-    exitButton?.addEventListener('click', event => {
-      if (event.isTrusted) signupOnExit = false;
-    }, { capture: true });
-    notice.querySelector('[data-action="signup"]').onclick = () => {
-      if (exitButton?.disabled) return;
-      signupOnExit = true;
-      // Reuse the game's normal exit so a run already in progress can save.
-      if (exitButton) exitButton.click();
-      else navigateToHub();
-    };
-    function dismiss() {
-      signupOnExit = false;
-      notice.remove();
-    }
-    notice.querySelector('[data-action="dismiss"]').onclick = dismiss;
-    notice.addEventListener('keydown', event => {
-      event.stopPropagation();
-      if (event.key === 'Escape') dismiss();
-    });
-    notice.addEventListener('keyup', event => event.stopPropagation());
-
-    const host = document.querySelector('#game-wrapper, #wrapper') || document.body;
-    host.append(notice);
-    firstSignupSeen = true;
-    for (const area of signupStorage) {
-      try { window[area].setItem(firstSignupKey, '1'); break; }
-      catch { /* Try the next available storage. */ }
-    }
-    markSignupShownThisVisit();
   }
 
   function showEndActions({ onRetry, onExit, retryLabel = '↻ RIPROVA' } = {}) {
-    document.getElementById('arcade-first-game-signup')?.remove();
-    signupOnExit = false;
     const previousOverlay = document.getElementById('arcade-end-actions');
     if (previousOverlay) {
       previousOverlay._cleanup?.();
@@ -197,26 +107,19 @@ const ArcadeGameShell = (() => {
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', 'Fine partita');
-    const guest = isGuest();
     overlay.innerHTML = `<div class="arcade-end-card">
-      ${guest ? `<div class="arcade-end-signup">
-        <p>VUOI ENTRARE NELLA CLASSIFICA MONDIALE <strong>O RESTARE NELL’OMBRA?</strong></p>
-        <button type="button" data-action="signup">CREA ACCOUNT</button>
-      </div>` : ''}
       <div class="arcade-end-tabs">
         <button type="button" data-action="retry">↻ RIPROVA</button>
         <button type="button" data-action="exit">↗ ESCI</button>
       </div>
       <p class="arcade-end-feedback" role="status" hidden></p>
     </div>`;
-    const signup = overlay.querySelector('[data-action="signup"]');
     const retry = overlay.querySelector('[data-action="retry"]');
     const exit = overlay.querySelector('[data-action="exit"]');
     const feedback = overlay.querySelector('.arcade-end-feedback');
-    const actions = [signup, retry, exit].filter(Boolean);
+    const actions = [retry, exit];
     let leaving = false;
     retry.textContent = retryLabel;
-    if (guest) rememberSignupChoice('shown');
     host.append(overlay);
 
     const lockedElements = [...document.querySelectorAll('.top-header, .control-deck, canvas, #pixel-punch-v2')]
@@ -280,21 +183,17 @@ const ArcadeGameShell = (() => {
         showOperationFailure('Ripartenza non riuscita. Riprova tra poco.', retry);
       }
     };
-    async function leave(openSignup) {
+    exit.onclick = async () => {
       if (leaving) return;
       setBusy(true);
-      if (openSignup) rememberSignupChoice('requested');
       try {
         if (onExit) await onExit();
         else navigateToHub();
       } catch (error) {
         console.warn('Uscita non riuscita:', error);
-        if (openSignup) rememberSignupChoice('shown');
-        showOperationFailure('Uscita non riuscita. Riprova tra poco.', openSignup ? signup : exit);
+        showOperationFailure('Uscita non riuscita. Riprova tra poco.', exit);
       }
-    }
-    exit.onclick = () => leave(false);
-    if (signup) signup.onclick = () => leave(true);
+    };
     retry.focus({ preventScroll: true });
   }
 

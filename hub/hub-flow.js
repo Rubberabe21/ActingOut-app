@@ -222,36 +222,65 @@ $('menu-character-btn').addEventListener('click', event => {
 });
 function showGamePointer(){if(document.querySelector('.game-pointer'))return;const tip=document.createElement('div');tip.className='game-pointer';tip.innerHTML='<img src="../assets/hub/freccia_giocare.webp" alt="Per giocare, vai a destra">';($('game-wrapper')||document.body).append(tip)}
 const storyModal=$('intro-story-modal'),storyObserver=new MutationObserver(()=>{if(storyModal.style.display==='none'&&studioPrefs.get('arcade_hub_intro_seen')==='true')showGamePointer()});storyObserver.observe(storyModal,{attributes:true,attributeFilter:['style']});
+
+const returnSignupSeenKey = 'arcade_game_return_signup_seen';
+let signupPanelObserver;
+
 function offerGameSignup(user) {
-  if (!user) return;
-  const signupAfterGame = studioSessionPrefs.get('arcade_signup_after_game');
-  const gamePending = studioSessionPrefs.get('arcade_game_pending') === 'true'
+  const signupRequested = studioSessionPrefs.get('arcade_signup_after_game') === 'requested';
+  const url = new URL(location.href);
+  const returnedByUrl = url.searchParams.get('rientro') === 'gioco';
+  const gamePending = returnedByUrl || studioSessionPrefs.get('arcade_game_pending') === 'true'
     || studioPrefs.get('arcade_game_pending') === 'true';
-  studioSessionPrefs.remove('arcade_signup_after_game');
-  studioSessionPrefs.remove('arcade_game_pending');
-  studioPrefs.remove('arcade_game_pending');
-  if (user.account || signupAfterGame === 'shown' || (!gamePending && signupAfterGame !== 'requested')) return;
-  function showWhenAvailable() {
-    if (!isGuest() || $('account-choice')?.hidden === false) return;
-    const activePanel = document.querySelector('.flow-overlay:not([hidden])');
-    if (activePanel) {
-      const observer = new MutationObserver(() => {
-        if (!activePanel.hidden) return;
-        observer.disconnect();
-        showWhenAvailable();
-      });
-      observer.observe(activePanel, { attributes: true, attributeFilter: ['hidden'] });
-      return;
+  if ((!gamePending && !signupRequested) || !user) return;
+
+  function clearGameReturn() {
+    studioSessionPrefs.remove('arcade_signup_after_game');
+    studioSessionPrefs.remove('arcade_game_pending');
+    studioPrefs.remove('arcade_game_pending');
+    if (returnedByUrl) {
+      url.searchParams.delete('rientro');
+      history.replaceState(history.state, '', url.href);
     }
-    if (signupAfterGame === 'requested') accountForm();
-    else accountChoice();
   }
-  setTimeout(showWhenAvailable, 700);
+
+  const alreadySeen = studioPrefs.get(returnSignupSeenKey) === 'true'
+    || studioSessionPrefs.get(returnSignupSeenKey) === 'true';
+  if (user.account === true || (alreadySeen && !signupRequested)) {
+    clearGameReturn();
+    return;
+  }
+  if (user.account !== false || window.ArcadeApi?.getRememberedEmail?.() || document.hidden || signupPanelObserver) return;
+
+  const isOpen = panel => !panel.hidden && panel.getClientRects().length > 0;
+  const activePanel = [...document.querySelectorAll('.flow-overlay, .auth-overlay')].find(isOpen);
+  if (activePanel) {
+    signupPanelObserver = new MutationObserver(() => {
+      if (isOpen(activePanel)) return;
+      signupPanelObserver.disconnect();
+      signupPanelObserver = null;
+      offerGameSignup(window.ArcadeApi?.getUser());
+    });
+    signupPanelObserver.observe(activePanel, { attributes: true, attributeFilter: ['hidden', 'style'] });
+    return;
+  }
+
+  if (signupRequested) accountForm();
+  else accountChoice();
+  studioPrefs.set(returnSignupSeenKey, 'true');
+  studioSessionPrefs.set(returnSignupSeenKey, 'true');
+  clearGameReturn();
 }
 hubSession.then(offerGameSignup);
 window.addEventListener('arcade:sessionchange', () => offerGameSignup(window.ArcadeApi?.getUser()));
+window.addEventListener('pageshow', event => {
+  if (event.persisted) window.ArcadeApi?.getSession({ refresh: true }).then(offerGameSignup, () => {});
+});
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
+  if (!document.hidden) {
+    offerGameSignup(window.ArcadeApi?.getUser());
+    return;
+  }
   const scene = game?.scene.getScene('MainHub');
   if (scene) {
     scene.isMovingLeft = false;

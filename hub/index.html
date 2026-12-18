@@ -409,7 +409,9 @@ studioThemeObserver.observe(studioWrapper, { attributes: true, attributeFilter: 
 window.addEventListener('pageshow', syncStudioTheme);
 syncStudioTheme();
 
-const returningFromGame = studioSessionPrefs.get('arcade_game_pending') === 'true' || studioPrefs.get('arcade_game_pending') === 'true';
+const returningFromGame = studioSessionPrefs.get('arcade_game_pending') === 'true'
+  || studioPrefs.get('arcade_game_pending') === 'true'
+  || new URLSearchParams(location.search).get('rientro') === 'gioco';
 
 const STORY_STEPS = [
   'Sembrava una normale giornata in ACTING OUT: video da montare, grafiche da chiudere e consegne che incombevano.',
@@ -2225,6 +2227,6 @@ try {
 void startStudio();
 </script>
 
-<script src="hub-flow.js?v=20261211i"></script>
+<script src="hub-flow.js?v=20261218signup2"></script>
 </body>
 </html>
