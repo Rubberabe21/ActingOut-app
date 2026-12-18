@@ -20,7 +20,7 @@
   }
 
   function exitPixelPunch() {
-    window.location.href = '../../hub/index.html';
+    ArcadeGameShell.navigateToHub();
   }
 
   function leavePixelPunchScene(scene, navigate, restore) {
